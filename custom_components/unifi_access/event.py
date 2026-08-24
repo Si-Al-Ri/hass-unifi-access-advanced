@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from homeassistant.components.event import EventDeviceClass, EventEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -59,7 +61,7 @@ class _UnifiAccessEventEntity(UnifiAccessDoorDeviceMixin, EventEntity):
         self.door = door
         self._attr_translation_placeholders = {"door_name": self.door.name}
 
-    def _async_handle_event(self, event: str, event_attributes: dict[str, str]) -> None:
+    def _async_handle_event(self, event: str, event_attributes: dict[str, Any]) -> None:
         """Handle incoming event from hub."""
         event_type = event_attributes.get("type", event)
         self._trigger_event(event_type, event_attributes)
@@ -111,7 +113,7 @@ class DoorbellPressedEventEntity(_UnifiAccessEventEntity):
         super().__init__(door)
         self._attr_unique_id = f"{self.door.id}_doorbell_press"
 
-    def _async_handle_event(self, event: str, event_attributes: dict[str, str]) -> None:
+    def _async_handle_event(self, event: str, event_attributes: dict[str, Any]) -> None:
         """Fire the ``ring`` event before the start event on a press."""
         event_type = event_attributes.get("type", event)
         if event_type == DOORBELL_START_EVENT:

@@ -125,6 +125,29 @@
           "garage": "车库门",
           "gate": "大门"
         }
+      },
+      "gate_mode": {
+        "name": "大门控制模式",
+        "state": {
+          "momentary": "脉冲",
+          "three_button": "三按钮（开/关/停）"
+        }
+      },
+      "face_anti_spoofing": {
+        "name": "人脸识别防伪",
+        "state": {
+          "no_far": "关闭（远距离）",
+          "no_medium": "关闭（中距离）",
+          "medium_near": "中（近距离）",
+          "high_near": "高（近距离）"
+        }
+      },
+      "pin_keypad_layout": {
+        "name": "PIN 键盘布局",
+        "state": {
+          "standard": "标准",
+          "shuffle": "随机"
+        }
       }
     },
     "sensor": {
@@ -138,6 +161,21 @@
       },
       "door_lock_rule_ended_time": {
         "name": "规则结束时间"
+      },
+      "nfc_enrollment": {
+        "name": "NFC 录入",
+        "state": {
+          "idle": "空闲",
+          "waiting": "等待刷卡",
+          "assigned": "已分配卡片",
+          "conflict": "卡片已被占用",
+          "timeout": "已超时",
+          "failed": "失败",
+          "cancelled": "已取消"
+        }
+      },
+      "last_access": {
+        "name": "最近门禁"
       }
     },
     "switch": {
@@ -146,6 +184,30 @@
       },
       "lockdown": {
         "name": "封锁"
+      },
+      "face_unlock": {
+        "name": "人脸识别"
+      },
+      "nfc": {
+        "name": "NFC 卡"
+      },
+      "bt_button": {
+        "name": "移动按钮"
+      },
+      "bt_tap": {
+        "name": "移动轻触"
+      },
+      "pin_code": {
+        "name": "PIN 码"
+      },
+      "wave": {
+        "name": "挥手"
+      },
+      "qr_code": {
+        "name": "二维码"
+      },
+      "touch_pass": {
+        "name": "Touch Pass"
       }
     },
     "button": {
@@ -189,6 +251,77 @@
         "visitor_id": {
           "name": "访客 ID",
           "description": "要永久删除的访客通行证 ID。"
+        }
+      }
+    },
+    "create_guest_pass": {
+      "name": "创建访客通行证",
+      "description": "创建带 PIN 码或二维码的限时 UniFi Access 访客通行证。",
+      "fields": {
+        "name": {
+          "name": "姓名",
+          "description": "访客姓名。"
+        },
+        "door_id": {
+          "name": "门 ID",
+          "description": "访客可通行的一个或多个门的 ID。"
+        },
+        "valid_from": {
+          "name": "生效时间",
+          "description": "门禁时段的开始。"
+        },
+        "valid_until": {
+          "name": "失效时间",
+          "description": "门禁时段的结束。"
+        },
+        "credentials": {
+          "name": "凭据类型",
+          "description": "签发哪种凭据 —— PIN 码、二维码或两者。"
+        }
+      }
+    },
+    "revoke_guest_pass": {
+      "name": "吊销访客通行证",
+      "description": "吊销访客通行证 —— PIN 码或二维码立即失效。",
+      "fields": {
+        "visitor_id": {
+          "name": "访客 ID",
+          "description": "要吊销的访客通行证 ID。"
+        }
+      }
+    },
+    "extend_guest_pass": {
+      "name": "延长／重新启用访客通行证",
+      "description": "为现有访客通行证设定新的有效时段并重新启用，无需重新创建访客。PIN 码或二维码保持不变。",
+      "fields": {
+        "visitor_id": {
+          "name": "访客 ID",
+          "description": "要延长的访客通行证 ID。"
+        },
+        "valid_from": {
+          "name": "生效时间",
+          "description": "门禁时段的新开始时间。"
+        },
+        "valid_until": {
+          "name": "失效时间",
+          "description": "门禁时段的新结束时间。"
+        }
+      }
+    },
+    "list_guest_passes": {
+      "name": "列出访客通行证",
+      "description": "返回可用的门和所有已登记的访客通行证；供仪表板卡片使用。"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "UniFi Access 选项",
+        "data": {
+          "enable_user_management": "启用用户管理"
+        },
+        "data_description": {
+          "enable_user_management": "允许此集成创建、修改和删除 UniFi Access 用户及其 PIN 码和 NFC 凭据。能使用仪表板卡片的人即可授予门禁权限，如非必要请保持关闭。"
         }
       }
     }

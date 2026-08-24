@@ -14,8 +14,12 @@
  *
  * YAML config:
  *   type: custom:unifi-access-last-access-card
- *   max_logs: 4          # how many events to list (default 5)
- *   entities:            # optional — restrict to specific sensors
+ *   max_logs: 4               # how many events to list (default 5)
+ *   doorbell_title: plain     # or with_guard — name the ring was meant for
+ *   show_guard_detail: true   # "Ringing for" row in the expanded view
+ *   doorbell_guards:          # optional — only rings meant for these users
+ *     - <unifi user id>
+ *   entities:                 # optional — restrict to specific sensors
  *     - sensor.haustuer_letzter_zutritt
  */
 
@@ -26,6 +30,8 @@ const I18N = {
     loading: "Lädt…",
     empty: "Noch keine Zutritte aufgezeichnet. (WebSocket-Modus erforderlich.)",
     doorbell_event: "Jemand hat geklingelt",
+    doorbell_event_for: "Jemand hat für {name} geklingelt",
+    d_guard: "Klingelt für",
     dir_entry: "Zutritt",
     dir_exit: "Verlassen",
     m_nfc: "NFC-Tag",
@@ -51,12 +57,26 @@ const I18N = {
     ago_min: "vor {n} min",
     ago_hour: "vor {n} h",
     ago_day: "vor {n} d",
+    cfg_max_logs: "Anzahl Einträge",
+    cfg_entities: "Sensoren (optional)",
+    cfg_entities_help: "Leer lassen, um alle Türen anzuzeigen.",
+    cfg_doorbell_title: "Überschrift beim Klingeln",
+    cfg_title_plain: "Neutral („Jemand hat geklingelt“)",
+    cfg_title_with_guard: "Mit Namen des Empfängers",
+    cfg_show_guard_detail: "Zeile „Klingelt für“ in den Details anzeigen",
+    cfg_doorbell_guards: "Nur Klingeln für diese Personen",
+    cfg_doorbell_guards_help: "Leer lassen, um jedes Klingeln anzuzeigen. Zutritte sind nicht betroffen.",
+    cfg_rings_here: "klingelt hier",
+    cfg_unknown_user: "unbekannt",
+    cfg_no_users: "Keine Benutzer abrufbar — ist die Integration eingerichtet?",
   },
   en: {
     header: "UniFi Access · Last Access",
     loading: "Loading…",
     empty: "No accesses recorded yet. (WebSocket mode required.)",
     doorbell_event: "Someone rang the doorbell",
+    doorbell_event_for: "Someone rang for {name}",
+    d_guard: "Ringing for",
     dir_entry: "Entry",
     dir_exit: "Exit",
     m_nfc: "NFC tag",
@@ -82,12 +102,26 @@ const I18N = {
     ago_min: "{n} min ago",
     ago_hour: "{n} h ago",
     ago_day: "{n} d ago",
+    cfg_max_logs: "Number of entries",
+    cfg_entities: "Sensors (optional)",
+    cfg_entities_help: "Leave empty to show every door.",
+    cfg_doorbell_title: "Doorbell heading",
+    cfg_title_plain: "Neutral (“Someone rang the doorbell”)",
+    cfg_title_with_guard: "With the recipient's name",
+    cfg_show_guard_detail: "Show the “Ringing for” row in the details",
+    cfg_doorbell_guards: "Only rings meant for these people",
+    cfg_doorbell_guards_help: "Leave empty to show every ring. Accesses are not affected.",
+    cfg_rings_here: "rings here",
+    cfg_unknown_user: "unknown",
+    cfg_no_users: "No users available — is the integration set up?",
   },
   it: {
     header: "UniFi Access · Ultimo accesso",
     loading: "Caricamento…",
     empty: "Nessun accesso registrato. (Richiede la modalità WebSocket.)",
     doorbell_event: "Qualcuno ha suonato il campanello",
+    doorbell_event_for: "Qualcuno ha suonato per {name}",
+    d_guard: "Suona per",
     dir_entry: "Ingresso",
     dir_exit: "Uscita",
     m_nfc: "Tag NFC",
@@ -113,12 +147,26 @@ const I18N = {
     ago_min: "{n} min fa",
     ago_hour: "{n} h fa",
     ago_day: "{n} g fa",
+    cfg_max_logs: "Numero di voci",
+    cfg_entities: "Sensori (facoltativo)",
+    cfg_entities_help: "Lascia vuoto per mostrare tutte le porte.",
+    cfg_doorbell_title: "Intestazione del campanello",
+    cfg_title_plain: "Neutra (“Qualcuno ha suonato il campanello”)",
+    cfg_title_with_guard: "Con il nome del destinatario",
+    cfg_show_guard_detail: "Mostra la riga “Suona per” nei dettagli",
+    cfg_doorbell_guards: "Solo squilli destinati a queste persone",
+    cfg_doorbell_guards_help: "Lascia vuoto per mostrare tutti gli squilli. Gli accessi non sono interessati.",
+    cfg_rings_here: "suona qui",
+    cfg_unknown_user: "sconosciuto",
+    cfg_no_users: "Nessun utente disponibile — l'integrazione è configurata?",
   },
   nl: {
     header: "UniFi Access · Laatste toegang",
     loading: "Laden…",
     empty: "Nog geen toegangen geregistreerd. (WebSocket-modus vereist.)",
     doorbell_event: "Iemand heeft aangebeld",
+    doorbell_event_for: "Iemand heeft aangebeld voor {name}",
+    d_guard: "Belt voor",
     dir_entry: "Toegang",
     dir_exit: "Vertrek",
     m_nfc: "NFC-tag",
@@ -144,12 +192,26 @@ const I18N = {
     ago_min: "{n} min geleden",
     ago_hour: "{n} u geleden",
     ago_day: "{n} d geleden",
+    cfg_max_logs: "Aantal items",
+    cfg_entities: "Sensoren (optioneel)",
+    cfg_entities_help: "Laat leeg om alle deuren te tonen.",
+    cfg_doorbell_title: "Kop bij aanbellen",
+    cfg_title_plain: "Neutraal (“Iemand heeft aangebeld”)",
+    cfg_title_with_guard: "Met de naam van de ontvanger",
+    cfg_show_guard_detail: "Toon de regel “Belt voor” in de details",
+    cfg_doorbell_guards: "Alleen bellen bedoeld voor deze personen",
+    cfg_doorbell_guards_help: "Laat leeg om elke bel te tonen. Toegangen worden niet gefilterd.",
+    cfg_rings_here: "belt hier",
+    cfg_unknown_user: "onbekend",
+    cfg_no_users: "Geen gebruikers beschikbaar — is de integratie ingesteld?",
   },
   "zh-Hans": {
     header: "UniFi Access · 最近门禁",
     loading: "加载中…",
     empty: "尚未记录门禁事件。（需要 WebSocket 模式。）",
     doorbell_event: "有人按了门铃",
+    doorbell_event_for: "有人为 {name} 按了门铃",
+    d_guard: "呼叫对象",
     dir_entry: "进入",
     dir_exit: "离开",
     m_nfc: "NFC 标签",
@@ -175,6 +237,18 @@ const I18N = {
     ago_min: "{n} 分钟前",
     ago_hour: "{n} 小时前",
     ago_day: "{n} 天前",
+    cfg_max_logs: "条目数量",
+    cfg_entities: "传感器（可选）",
+    cfg_entities_help: "留空以显示所有门。",
+    cfg_doorbell_title: "门铃标题",
+    cfg_title_plain: "中性（有人按了门铃）",
+    cfg_title_with_guard: "显示呼叫对象姓名",
+    cfg_show_guard_detail: "在详情中显示呼叫对象一行",
+    cfg_doorbell_guards: "仅显示发给这些人的门铃",
+    cfg_doorbell_guards_help: "留空以显示全部门铃。门禁记录不受影响。",
+    cfg_rings_here: "在此呼叫",
+    cfg_unknown_user: "未知",
+    cfg_no_users: "无法获取用户 — 集成是否已设置？",
   },
 };
 
@@ -249,6 +323,18 @@ class UnifiAccessLastAccessCard extends HTMLElement {
   setConfig(config) {
     this._config = config || {};
     this._maxLogs = Math.max(1, parseInt(this._config.max_logs, 10) || 5);
+    this._withGuard = this._config.doorbell_title === "with_guard";
+    // Undefined means "not configured yet" and defaults to shown.
+    this._guardDetail = this._config.show_guard_detail !== false;
+    const guards = this._config.doorbell_guards;
+    this._guardFilter = Array.isArray(guards) && guards.length
+      ? new Set(guards.map(String))
+      : null;
+    // Options are not part of the render signature, so a configuration change
+    // has to invalidate it and redraw. Safe before the first hass push: the
+    // renderer bails out until the card is built.
+    this._sig = null;
+    this._render();
   }
 
   set hass(hass) {
@@ -402,6 +488,10 @@ class UnifiAccessLastAccessCard extends HTMLElement {
     return { max_logs: 5 };
   }
 
+  static getConfigElement() {
+    return document.createElement("unifi-access-last-access-card-editor");
+  }
+
   // ---- data -------------------------------------------------------------
 
   _entities() {
@@ -441,6 +531,8 @@ class UnifiAccessLastAccessCard extends HTMLElement {
             door: e.door_name || door,
             kind: e.kind || "",
             capture: e.capture_id || "",
+            guard: e.guard || "",
+            guardIds: String(e.guard_id || "").split(",").filter(Boolean),
           });
         });
       } else if (
@@ -459,11 +551,23 @@ class UnifiAccessLastAccessCard extends HTMLElement {
           door,
           kind: a.kind || "",
           capture: a.capture_id || "",
+          guard: a.guard || "",
+          guardIds: String(a.guard_id || "").split(",").filter(Boolean),
         });
       }
     });
     out.sort((x, y) => new Date(y.time) - new Date(x.time));
-    return out.slice(0, this._maxLogs);
+    return out.filter((e) => this._wanted(e)).slice(0, this._maxLogs);
+  }
+
+  // A configured guard filter hides rings meant for someone else. Rings the
+  // controller could not attribute stay visible — hiding what cannot be
+  // checked would silently drop events. Accesses are never filtered: they
+  // have an actor and are not meant "for" anyone.
+  _wanted(e) {
+    if (!this._guardFilter || e.kind !== "doorbell") return true;
+    if (!e.guardIds.length) return true;
+    return e.guardIds.some((id) => this._guardFilter.has(id));
   }
 
   // ---- build (once) -----------------------------------------------------
@@ -637,7 +741,7 @@ class UnifiAccessLastAccessCard extends HTMLElement {
         <svg viewBox="0 0 24 24"><path d="M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2Zm6-6V11a6 6 0 0 0-5-5.9V4a1 1 0 0 0-2 0v1.1A6 6 0 0 0 6 11v5l-2 2v1h16v-1l-2-2Z"/></svg>
       </div>
       <div class="info">
-        <b>${this._esc(this._t("doorbell_event"))}</b>
+        <b>${this._esc(this._doorbellTitle(e))}</b>
         <div class="sub">${this._esc(e.door || "—")}</div>
       </div>
       <div class="meta">
@@ -655,6 +759,9 @@ class UnifiAccessLastAccessCard extends HTMLElement {
         { icon: ICON.time, k: this._t("d_time"), v: this._fullTime(e.time) },
         { icon: ICON.door, k: this._t("d_door"), v: e.door || "—" },
       ];
+      if (this._guardDetail && e.guard) {
+        rows.push({ icon: ICON.who, k: this._t("d_guard"), v: e.guard });
+      }
       const det = document.createElement("div");
       det.className = "detail";
       det.innerHTML = rows
@@ -671,6 +778,16 @@ class UnifiAccessLastAccessCard extends HTMLElement {
       wrap.appendChild(det);
     }
     return wrap;
+  }
+
+  // The heading stays neutral unless the card is configured to name the
+  // recipient — and falls back to neutral when no name is known yet, so it
+  // can never read "Someone rang for ".
+  _doorbellTitle(e) {
+    if (this._withGuard && e.guard) {
+      return this._t("doorbell_event_for", { name: e.guard });
+    }
+    return this._t("doorbell_event");
   }
 
   // ---- capture images ---------------------------------------------------
@@ -859,6 +976,197 @@ if (!customElements.get("unifi-access-last-access-card")) {
   customElements.define("unifi-access-last-access-card", UnifiAccessLastAccessCard);
 }
 
+
+/*
+ * Visual editor for the card. Home Assistant renders the form from a schema,
+ * so the layout matches the built-in editors. The list of people a ring can be
+ * meant for comes from the integration's `list_guards` action, which reports
+ * the guards the controller names for its doors.
+ */
+class UnifiAccessLastAccessCardEditor extends HTMLElement {
+  constructor() {
+    super();
+    this._config = {};
+    this._users = null;
+    this._loading = false;
+    this._lang = "en";
+    this._form = null;
+  }
+
+  setConfig(config) {
+    this._config = { ...(config || {}) };
+    this._render();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    this._lang = UnifiAccessLastAccessCard.prototype._resolveLang.call(this, hass);
+    this._load();
+    this._render();
+  }
+
+  connectedCallback() {
+    this._load();
+    this._render();
+  }
+
+  _t(key, vars) {
+    return UnifiAccessLastAccessCard.prototype._t.call(this, key, vars);
+  }
+
+  // ha-form ships with the built-in editors, which are lazily loaded. Creating
+  // any card element pulls the bundle in so the form is defined before use.
+  async _ensureForm() {
+    if (customElements.get("ha-form")) return true;
+    try {
+      const helpers = await window.loadCardHelpers();
+      const card = await helpers.createCardElement({ type: "entities", entities: [] });
+      if (card && card.constructor.getConfigElement) {
+        await card.constructor.getConfigElement();
+      }
+      await customElements.whenDefined("ha-form");
+      return true;
+    } catch (err) {
+      return !!customElements.get("ha-form");
+    }
+  }
+
+  async _load() {
+    if (this._loading || this._users !== null || !this._hass) return;
+    this._loading = true;
+    let users = [];
+    try {
+      const res = await this._hass.callService(
+        "unifi_access",
+        "list_guards",
+        {},
+        undefined,
+        false,
+        true,
+      );
+      const list = res && res.response && res.response.guards;
+      if (Array.isArray(list)) users = list;
+    } catch (err) {
+      users = [];
+    }
+    this._users = users;
+    this._loading = false;
+    this._render();
+  }
+
+  // Configured ids that the controller no longer knows are kept as options, so
+  // an existing filter is never silently dropped from the configuration.
+  _guardOptions() {
+    const users = this._users || [];
+    // Marking who rings here only says something when the list holds both.
+    const mixed =
+      users.some((u) => u.rings_here) && users.some((u) => !u.rings_here);
+    const options = users.map((u) => ({
+      value: u.id,
+      label:
+        mixed && u.rings_here
+          ? `${u.name} (${this._t("cfg_rings_here")})`
+          : u.name,
+    }));
+    const known = new Set(options.map((o) => o.value));
+    for (const id of this._config.doorbell_guards || []) {
+      if (!known.has(id)) {
+        options.push({ value: id, label: `${id} (${this._t("cfg_unknown_user")})` });
+      }
+    }
+    return options;
+  }
+
+  _schema() {
+    return [
+      { name: "max_logs", selector: { number: { min: 1, max: 25, mode: "box" } } },
+      {
+        name: "doorbell_title",
+        selector: {
+          select: {
+            mode: "dropdown",
+            options: [
+              { value: "plain", label: this._t("cfg_title_plain") },
+              { value: "with_guard", label: this._t("cfg_title_with_guard") },
+            ],
+          },
+        },
+      },
+      { name: "show_guard_detail", selector: { boolean: {} } },
+      {
+        name: "doorbell_guards",
+        selector: { select: { multiple: true, mode: "list", options: this._guardOptions() } },
+      },
+      {
+        name: "entities",
+        selector: { entity: { multiple: true, domain: "sensor" } },
+      },
+    ];
+  }
+
+  // Defaults are filled in so the form shows the behaviour that is actually in
+  // effect, rather than leaving the fields blank.
+  _data() {
+    return {
+      max_logs: 5,
+      doorbell_title: "plain",
+      show_guard_detail: true,
+      ...this._config,
+    };
+  }
+
+  async _render() {
+    if (!this._hass) return;
+    if (!(await this._ensureForm())) return;
+
+    if (!this._form) {
+      this.innerHTML = "";
+      this._form = document.createElement("ha-form");
+      this._form.addEventListener("value-changed", (ev) => this._changed(ev));
+      this.appendChild(this._form);
+      this._note = document.createElement("div");
+      this._note.style.cssText =
+        "padding:8px 0 0;font-size:12px;color:var(--secondary-text-color);";
+      this.appendChild(this._note);
+    }
+    this._form.hass = this._hass;
+    this._form.data = this._data();
+    this._form.schema = this._schema();
+    this._form.computeLabel = (item) => this._t(`cfg_${item.name}`);
+    this._form.computeHelper = (item) => {
+      const helper = `cfg_${item.name}_help`;
+      return I18N.en[helper] !== undefined ? this._t(helper) : "";
+    };
+    this._note.textContent =
+      this._users && !this._users.length ? this._t("cfg_no_users") : "";
+  }
+
+  _changed(ev) {
+    ev.stopPropagation();
+    const value = { ...ev.detail.value };
+    // Keep the stored configuration free of empty leftovers.
+    for (const key of ["entities", "doorbell_guards"]) {
+      if (Array.isArray(value[key]) && !value[key].length) delete value[key];
+    }
+    if (value.doorbell_title === "plain") delete value.doorbell_title;
+    if (value.show_guard_detail === true) delete value.show_guard_detail;
+    this.dispatchEvent(
+      new CustomEvent("config-changed", {
+        detail: { config: { type: this._config.type, ...value } },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+  }
+}
+
+if (!customElements.get("unifi-access-last-access-card-editor")) {
+  customElements.define(
+    "unifi-access-last-access-card-editor",
+    UnifiAccessLastAccessCardEditor,
+  );
+}
+
 window.customCards = window.customCards || [];
 if (!window.customCards.some((c) => c.type === "unifi-access-last-access-card")) {
   window.customCards.push({
@@ -866,5 +1174,8 @@ if (!window.customCards.some((c) => c.type === "unifi-access-last-access-card"))
     name: "UniFi Access Last Access",
     description:
       "Shows recent accesses — who, direction, method, reader.",
+    preview: true,
+    documentationURL:
+      "https://github.com/Si-Al-Ri/hass-unifi-access-advanced#last-access",
   });
 }

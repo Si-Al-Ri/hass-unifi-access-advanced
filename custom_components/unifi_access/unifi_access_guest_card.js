@@ -448,6 +448,12 @@ class UnifiAccessGuestCard extends HTMLElement {
           background:none; cursor:pointer; font-size:14px; font-family:inherit;
         }
         .form { margin-top:8px; }
+        /* The extend form sits inside the guest's own block, so it inherits
+           the centred detail layout and has to be reset to a normal form. */
+        .pdetail .form {
+          text-align:left; margin-top:14px; padding-top:12px;
+          border-top:1px solid var(--divider-color);
+        }
         .field { margin-bottom:12px; }
         .field label { display:block; font-size:12px; color: var(--secondary-text-color); margin-bottom:5px; }
         .field input, .field select {
@@ -533,6 +539,9 @@ class UnifiAccessGuestCard extends HTMLElement {
       cPin: $("c-pin"), cQr: $("c-qr"), err: $("f-err"),
       submit: $("f-submit"), cancel: $("f-cancel"),
     };
+    // Where the form lives when creating a pass. Extending moves it into the
+    // guest's own block instead, so it is obvious who is being extended.
+    this._formHome = this._el.form.parentElement;
     this._el.toggle.addEventListener("click", () => this._startCreate());
     this._el.cancel.addEventListener("click", () => this._hideForm());
     this._el.submit.addEventListener("click", () => this._submit());
@@ -612,6 +621,7 @@ class UnifiAccessGuestCard extends HTMLElement {
   _startCreate() {
     this._mode = "create";
     this._extendId = null;
+    this._formHome.appendChild(this._el.form);
     this._el.name.value = "";
     this._el.name.disabled = false;
     this._el.doorwrap.classList.remove("hidden");
@@ -637,6 +647,9 @@ class UnifiAccessGuestCard extends HTMLElement {
     this._defaultTimes();
     this._el.submit.textContent = this._t("btn_extend");
     this._showForm();
+    // Re-render so the form is placed inside this guest's block.
+    this._expanded.add(pass.visitor_id);
+    this._renderList();
   }
 
   _showForm() {
@@ -648,6 +661,20 @@ class UnifiAccessGuestCard extends HTMLElement {
   _hideForm() {
     this._el.form.classList.add("hidden");
     this._el.toggle.classList.remove("hidden");
+    // Back out of the guest's block, so creating a pass opens it at the bottom
+    // again and a list re-render cannot leave it orphaned.
+    this._formHome.appendChild(this._el.form);
+    this._mode = "create";
+    this._extendId = null;
+  }
+
+  // True while the extend form belongs inside this pass's expanded block.
+  _extendingInside(visitorId) {
+    return (
+      this._mode === "extend" &&
+      this._extendId === visitorId &&
+      !this._el.form.classList.contains("hidden")
+    );
   }
 
   _formError(msg) {
@@ -787,8 +814,14 @@ class UnifiAccessGuestCard extends HTMLElement {
       </div>
       <span class="badge ${st.cls}">${this._esc(this._t(st.key))}</span>`;
     head.addEventListener("click", () => {
-      if (expanded) this._expanded.delete(p.visitor_id);
-      else this._expanded.add(p.visitor_id);
+      if (expanded) {
+        // Collapsing the guest whose form is open cancels the extension —
+        // otherwise the form would be left with nowhere to go.
+        if (this._extendingInside(p.visitor_id)) this._hideForm();
+        this._expanded.delete(p.visitor_id);
+      } else {
+        this._expanded.add(p.visitor_id);
+      }
       this._renderList();
     });
     wrap.appendChild(head);
@@ -826,6 +859,7 @@ class UnifiAccessGuestCard extends HTMLElement {
       act.appendChild(rev);
       act.appendChild(del);
       det.appendChild(act);
+      if (this._extendingInside(p.visitor_id)) det.appendChild(this._el.form);
       wrap.appendChild(det);
     }
     return wrap;

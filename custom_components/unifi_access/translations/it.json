@@ -125,6 +125,29 @@
           "garage": "Porta del garage",
           "gate": "Cancello"
         }
+      },
+      "gate_mode": {
+        "name": "Modalità di comando del cancello",
+        "state": {
+          "momentary": "Impulso",
+          "three_button": "Tre pulsanti (apri/chiudi/stop)"
+        }
+      },
+      "face_anti_spoofing": {
+        "name": "Anti-spoofing riconoscimento facciale",
+        "state": {
+          "no_far": "Disattivato (lunga distanza)",
+          "no_medium": "Disattivato (media distanza)",
+          "medium_near": "Medio (breve distanza)",
+          "high_near": "Alto (breve distanza)"
+        }
+      },
+      "pin_keypad_layout": {
+        "name": "Layout tastierino PIN",
+        "state": {
+          "standard": "Standard",
+          "shuffle": "Casuale"
+        }
       }
     },
     "sensor": {
@@ -138,6 +161,21 @@
       },
       "door_lock_rule_ended_time": {
         "name": "Fine della regola"
+      },
+      "nfc_enrollment": {
+        "name": "Registrazione NFC",
+        "state": {
+          "idle": "Inattivo",
+          "waiting": "In attesa della tessera",
+          "assigned": "Tessera assegnata",
+          "conflict": "Tessera già assegnata",
+          "timeout": "Tempo scaduto",
+          "failed": "Non riuscito",
+          "cancelled": "Annullato"
+        }
+      },
+      "last_access": {
+        "name": "Ultimo accesso"
       }
     },
     "switch": {
@@ -146,6 +184,30 @@
       },
       "lockdown": {
         "name": "Blocco"
+      },
+      "face_unlock": {
+        "name": "Riconoscimento facciale"
+      },
+      "nfc": {
+        "name": "Tessera NFC"
+      },
+      "bt_button": {
+        "name": "Pulsante mobile"
+      },
+      "bt_tap": {
+        "name": "Tocco mobile"
+      },
+      "pin_code": {
+        "name": "PIN"
+      },
+      "wave": {
+        "name": "Gesto della mano"
+      },
+      "qr_code": {
+        "name": "Codice QR"
+      },
+      "touch_pass": {
+        "name": "Touch Pass"
       }
     },
     "button": {
@@ -189,6 +251,77 @@
         "visitor_id": {
           "name": "ID visitatore",
           "description": "ID del pass ospite da eliminare definitivamente."
+        }
+      }
+    },
+    "create_guest_pass": {
+      "name": "Crea pass ospite",
+      "description": "Crea un pass ospite UniFi Access a tempo limitato (visitatore) con codice PIN o QR.",
+      "fields": {
+        "name": {
+          "name": "Nome",
+          "description": "Nome dell'ospite."
+        },
+        "door_id": {
+          "name": "ID porte",
+          "description": "Uno o più ID delle porte a cui l'ospite può accedere."
+        },
+        "valid_from": {
+          "name": "Valido da",
+          "description": "Inizio della finestra di accesso."
+        },
+        "valid_until": {
+          "name": "Valido fino a",
+          "description": "Fine della finestra di accesso."
+        },
+        "credentials": {
+          "name": "Tipi di credenziale",
+          "description": "Quali credenziali emettere — codice PIN, codice QR o entrambi."
+        }
+      }
+    },
+    "revoke_guest_pass": {
+      "name": "Revoca pass ospite",
+      "description": "Revoca un pass ospite: il codice PIN o QR smette immediatamente di funzionare.",
+      "fields": {
+        "visitor_id": {
+          "name": "ID visitatore",
+          "description": "ID del pass ospite da revocare."
+        }
+      }
+    },
+    "extend_guest_pass": {
+      "name": "Estendi / riattiva pass ospite",
+      "description": "Assegna una nuova finestra di validità a un pass ospite esistente, riattivandolo senza ricreare l'ospite. Il codice PIN o QR resta lo stesso.",
+      "fields": {
+        "visitor_id": {
+          "name": "ID visitatore",
+          "description": "ID del pass ospite da estendere."
+        },
+        "valid_from": {
+          "name": "Valido da",
+          "description": "Nuovo inizio della finestra di accesso."
+        },
+        "valid_until": {
+          "name": "Valido fino a",
+          "description": "Nuova fine della finestra di accesso."
+        }
+      }
+    },
+    "list_guest_passes": {
+      "name": "Elenca pass ospite",
+      "description": "Restituisce le porte disponibili e tutti i pass ospite registrati; usato dalla scheda della dashboard."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Opzioni UniFi Access",
+        "data": {
+          "enable_user_management": "Abilita la gestione utenti"
+        },
+        "data_description": {
+          "enable_user_management": "Consente all'integrazione di creare, modificare ed eliminare utenti UniFi Access e le loro credenziali PIN e NFC. Chi può usare la scheda della dashboard può quindi concedere l'accesso a una porta: lascia l'opzione disattivata se non ti serve."
         }
       }
     }

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+import contextlib
 from datetime import datetime
+import logging
 
 from homeassistant.core import (
     HomeAssistant,
@@ -16,9 +18,12 @@ from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.util import dt as dt_util
 import voluptuous as vol
 
-from .const import DOMAIN
+from .const import CONF_USER_MANAGEMENT, DOMAIN, ENROLL_IDLE
 from .guest_pass import CREDENTIAL_TYPES, GuestPassManager
 from .hub import UnifiAccessHub
+from .user_manager import UserManager
+
+_LOGGER = logging.getLogger(__name__)
 
 SERVICE_CREATE = "create_guest_pass"
 SERVICE_REVOKE = "revoke_guest_pass"
@@ -26,6 +31,34 @@ SERVICE_EXTEND = "extend_guest_pass"
 SERVICE_LIST = "list_guest_passes"
 SERVICE_DELETE = "delete_guest_pass"
 SERVICE_DOORBELL = "trigger_doorbell"
+SERVICE_LIST_GUARDS = "list_guards"
+
+# User management. Registered only while an entry has it switched on.
+SERVICE_LIST_USERS = "list_users"
+SERVICE_CREATE_USER = "create_user"
+SERVICE_UPDATE_USER = "update_user"
+SERVICE_USER_STATUS = "set_user_status"
+SERVICE_DELETE_USER = "delete_user"
+SERVICE_SET_PIN = "set_user_pin"
+SERVICE_REMOVE_PIN = "remove_user_pin"
+SERVICE_SET_POLICIES = "set_access_policies"
+SERVICE_ENROLL_NFC = "start_nfc_enrollment"
+SERVICE_CANCEL_NFC = "cancel_nfc_enrollment"
+SERVICE_REMOVE_NFC = "remove_nfc_card"
+
+_USER_SERVICES = (
+    SERVICE_LIST_USERS,
+    SERVICE_CREATE_USER,
+    SERVICE_UPDATE_USER,
+    SERVICE_USER_STATUS,
+    SERVICE_DELETE_USER,
+    SERVICE_SET_PIN,
+    SERVICE_REMOVE_PIN,
+    SERVICE_SET_POLICIES,
+    SERVICE_ENROLL_NFC,
+    SERVICE_CANCEL_NFC,
+    SERVICE_REMOVE_NFC,
+)
 
 _SERVICES = (
     SERVICE_CREATE,
@@ -34,7 +67,45 @@ _SERVICES = (
     SERVICE_LIST,
     SERVICE_DELETE,
     SERVICE_DOORBELL,
+    SERVICE_LIST_GUARDS,
+    *_USER_SERVICES,
 )
+
+# Every user-management action may name the controller it addresses; with a
+# single controller that is unnecessary.
+_ENTRY_SCHEMA = vol.Schema({vol.Optional("entry_id"): cv.string})
+_USER_ID_SCHEMA = _ENTRY_SCHEMA.extend({vol.Required("user_id"): cv.string})
+_CREATE_USER_SCHEMA = _ENTRY_SCHEMA.extend(
+    {
+        vol.Required("first_name"): cv.string,
+        vol.Required("last_name"): cv.string,
+        vol.Optional("email"): cv.string,
+        vol.Optional("employee_number"): cv.string,
+        vol.Optional("access_policy_ids"): vol.All(cv.ensure_list, [cv.string]),
+    }
+)
+_UPDATE_USER_SCHEMA = _USER_ID_SCHEMA.extend(
+    {
+        vol.Optional("first_name"): cv.string,
+        vol.Optional("last_name"): cv.string,
+        vol.Optional("email"): cv.string,
+        vol.Optional("employee_number"): cv.string,
+    }
+)
+_USER_STATUS_SCHEMA = _USER_ID_SCHEMA.extend({vol.Required("active"): cv.boolean})
+# The PIN is optional: without one the controller generates a valid code, which
+# is both safer and guaranteed to have the length the readers expect.
+_SET_PIN_SCHEMA = _USER_ID_SCHEMA.extend({vol.Optional("pin"): cv.string})
+_POLICIES_SCHEMA = _USER_ID_SCHEMA.extend(
+    {vol.Required("access_policy_ids"): vol.All(cv.ensure_list, [cv.string])}
+)
+_ENROLL_SCHEMA = _USER_ID_SCHEMA.extend(
+    {
+        vol.Required("device_id"): cv.string,
+        vol.Optional("force", default=False): cv.boolean,
+    }
+)
+_REMOVE_NFC_SCHEMA = _USER_ID_SCHEMA.extend({vol.Required("token"): cv.string})
 
 _CREATE_SCHEMA = vol.Schema(
     {
@@ -251,6 +322,293 @@ async def _handle_doorbell(call: ServiceCall) -> None:
             raise HomeAssistantError(str(err)) from err
 
 
+async def _handle_list_guards(call: ServiceCall) -> ServiceResponse:
+    """Return the doorbell recipients that can be picked in the card editor.
+
+    The controller names each door's guards over the websocket, so the actual
+    recipients are known without the permission that reading users needs, and
+    a deleted user drops out of the list on its own. Only a controller that has
+    not sent a guard list yet falls back to offering all users.
+    """
+    guards: list[dict] = []
+    seen: set[str] = set()
+    for entry in call.hass.config_entries.async_entries(DOMAIN):
+        data = getattr(entry, "runtime_data", None)
+        if data is None:
+            continue
+        known = data.hub.guard_choices()
+        for guard in known:
+            if guard["id"] in seen:
+                continue
+            seen.add(guard["id"])
+            guards.append({**guard, "rings_here": True})
+        if known:
+            continue
+        try:
+            fetched = await data.hub.async_fetch_users()
+        except RuntimeError as err:
+            # One unreachable controller must not empty the whole choice —
+            # the other controllers are still useful.
+            _LOGGER.warning("Could not list users for %s: %s", entry.title, err)
+            continue
+        for user in fetched:
+            if user["id"] in seen:
+                continue
+            seen.add(user["id"])
+            guards.append({**user, "rings_here": False})
+    guards.sort(key=lambda g: (not g["rings_here"], g["name"].lower()))
+    return {"guards": guards}
+
+
+def _user_managers(hass: HomeAssistant) -> list[tuple[str, UserManager]]:
+    """Return the (entry_id, manager) pairs allowed to manage users."""
+    managers: list[tuple[str, UserManager]] = []
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        data = getattr(entry, "runtime_data", None)
+        if data is not None and entry.options.get(CONF_USER_MANAGEMENT, False):
+            managers.append((entry.entry_id, data.users))
+    return managers
+
+
+def _user_manager(call: ServiceCall) -> UserManager:
+    """Return the manager a call addresses.
+
+    With a single controller the entry may be omitted; with several it has to
+    be named, because guessing which controller a user belongs to would mean
+    changing the wrong system.
+    """
+    managers = _user_managers(call.hass)
+    if not managers:
+        raise ServiceValidationError(
+            "User management is switched off. Enable it under "
+            "Settings → Devices & Services → UniFi Access → Configure."
+        )
+    entry_id = call.data.get("entry_id")
+    if entry_id:
+        for candidate, manager in managers:
+            if candidate == entry_id:
+                return manager
+        raise ServiceValidationError(
+            f"No UniFi Access entry with user management enabled: {entry_id}"
+        )
+    if len(managers) > 1:
+        raise ServiceValidationError(
+            "Several UniFi Access controllers manage users; name one via entry_id"
+        )
+    return managers[0][1]
+
+
+def _reraise(err: Exception) -> None:
+    """Turn a manager error into the matching Home Assistant error."""
+    if isinstance(err, ValueError):
+        raise ServiceValidationError(str(err)) from err
+    raise HomeAssistantError(str(err)) from err
+
+
+async def _handle_list_users(call: ServiceCall) -> ServiceResponse:
+    """Return everything the management card needs in a single call."""
+    users: list[dict] = []
+    policies: list[dict] = []
+    readers: list[dict] = []
+    enrollment: dict = {}
+    pin_length: int | None = None
+
+    for entry_id, manager in _user_managers(call.hass):
+        try:
+            entry_users = await manager.async_list_users()
+        except RuntimeError as err:
+            # One unreachable controller must not blank the whole card.
+            _LOGGER.warning("Could not list users for %s: %s", entry_id, err)
+            continue
+        users.extend({**user, "entry_id": entry_id} for user in entry_users)
+        with contextlib.suppress(RuntimeError):
+            policies.extend(
+                {**policy, "entry_id": entry_id}
+                for policy in await manager.async_list_policies()
+            )
+        readers.extend(
+            {**reader, "entry_id": entry_id} for reader in manager.enrollment_readers()
+        )
+        if pin_length is None:
+            pin_length = await manager.async_pin_length()
+        if manager.enrollment_state != ENROLL_IDLE and not enrollment:
+            enrollment = {
+                "entry_id": entry_id,
+                "state": manager.enrollment_state,
+                **manager.enrollment_detail,
+            }
+
+    return {
+        "users": users,
+        "policies": policies,
+        "readers": readers,
+        "pin_length": pin_length,
+        "enrollment": enrollment,
+    }
+
+
+async def _handle_create_user(call: ServiceCall) -> ServiceResponse:
+    """Create a UniFi Access user."""
+    manager = _user_manager(call)
+    try:
+        return await manager.async_create_user(
+            first_name=call.data["first_name"],
+            last_name=call.data["last_name"],
+            email=call.data.get("email"),
+            employee_number=call.data.get("employee_number"),
+            access_policy_ids=call.data.get("access_policy_ids"),
+        )
+    except (RuntimeError, ValueError) as err:
+        _reraise(err)
+        return None
+
+
+async def _handle_update_user(call: ServiceCall) -> None:
+    """Change a user's details."""
+    manager = _user_manager(call)
+    fields = {
+        api_key: call.data[key]
+        for key, api_key in (
+            ("first_name", "first_name"),
+            ("last_name", "last_name"),
+            ("email", "user_email"),
+            ("employee_number", "employee_number"),
+        )
+        if key in call.data
+    }
+    if not fields:
+        raise ServiceValidationError("Nothing to change")
+    try:
+        await manager.async_update_user(call.data["user_id"], fields)
+    except (RuntimeError, ValueError) as err:
+        _reraise(err)
+
+
+async def _handle_set_user_status(call: ServiceCall) -> None:
+    """Activate or deactivate a user."""
+    manager = _user_manager(call)
+    try:
+        await manager.async_set_status(call.data["user_id"], call.data["active"])
+    except (RuntimeError, ValueError) as err:
+        _reraise(err)
+
+
+async def _handle_delete_user(call: ServiceCall) -> None:
+    """Delete a user that has already been deactivated."""
+    manager = _user_manager(call)
+    try:
+        await manager.async_delete_user(call.data["user_id"])
+    except (RuntimeError, ValueError) as err:
+        _reraise(err)
+
+
+async def _handle_set_user_pin(call: ServiceCall) -> ServiceResponse:
+    """Set a user's PIN, generating one when none is given."""
+    manager = _user_manager(call)
+    try:
+        pin = await manager.async_set_pin(call.data["user_id"], call.data.get("pin"))
+    except (RuntimeError, ValueError) as err:
+        _reraise(err)
+        return None
+    return {"pin": pin}
+
+
+async def _handle_remove_user_pin(call: ServiceCall) -> None:
+    """Remove a user's PIN."""
+    manager = _user_manager(call)
+    try:
+        await manager.async_remove_pin(call.data["user_id"])
+    except (RuntimeError, ValueError) as err:
+        _reraise(err)
+
+
+async def _handle_assign_policies(call: ServiceCall) -> None:
+    """Replace a user's access policies."""
+    manager = _user_manager(call)
+    try:
+        await manager.async_set_policies(
+            call.data["user_id"], call.data["access_policy_ids"]
+        )
+    except (RuntimeError, ValueError) as err:
+        _reraise(err)
+
+
+async def _handle_start_enrollment(call: ServiceCall) -> None:
+    """Arm a reader to learn an NFC card for a user."""
+    manager = _user_manager(call)
+    try:
+        await manager.async_start_enrollment(
+            user_id=call.data["user_id"],
+            device_id=call.data["device_id"],
+            force=call.data["force"],
+        )
+    except (RuntimeError, ValueError) as err:
+        _reraise(err)
+
+
+async def _handle_cancel_enrollment(call: ServiceCall) -> None:
+    """Stop a running enrollment and release the reader."""
+    manager = _user_manager(call)
+    try:
+        await manager.async_cancel_enrollment()
+    except (RuntimeError, ValueError) as err:
+        _reraise(err)
+
+
+async def _handle_remove_nfc_card(call: ServiceCall) -> None:
+    """Unassign an NFC card from a user."""
+    manager = _user_manager(call)
+    try:
+        await manager.async_remove_card(call.data["user_id"], call.data["token"])
+    except (RuntimeError, ValueError) as err:
+        _reraise(err)
+
+
+def async_sync_user_services(hass: HomeAssistant) -> None:
+    """Register or remove the user-management actions.
+
+    They exist only while at least one entry has user management switched on —
+    an action that can grant door access should not sit there unused.
+    """
+    wanted = bool(_user_managers(hass))
+    present = hass.services.has_service(DOMAIN, SERVICE_LIST_USERS)
+    if wanted == present:
+        return
+    if not wanted:
+        for service in _USER_SERVICES:
+            if hass.services.has_service(DOMAIN, service):
+                hass.services.async_remove(DOMAIN, service)
+        return
+
+    for service, handler, schema, response in (
+        (SERVICE_LIST_USERS, _handle_list_users, None, SupportsResponse.ONLY),
+        (
+            SERVICE_CREATE_USER,
+            _handle_create_user,
+            _CREATE_USER_SCHEMA,
+            SupportsResponse.OPTIONAL,
+        ),
+        (SERVICE_UPDATE_USER, _handle_update_user, _UPDATE_USER_SCHEMA, None),
+        (SERVICE_USER_STATUS, _handle_set_user_status, _USER_STATUS_SCHEMA, None),
+        (SERVICE_DELETE_USER, _handle_delete_user, _USER_ID_SCHEMA, None),
+        (
+            SERVICE_SET_PIN,
+            _handle_set_user_pin,
+            _SET_PIN_SCHEMA,
+            SupportsResponse.OPTIONAL,
+        ),
+        (SERVICE_REMOVE_PIN, _handle_remove_user_pin, _USER_ID_SCHEMA, None),
+        (SERVICE_SET_POLICIES, _handle_assign_policies, _POLICIES_SCHEMA, None),
+        (SERVICE_ENROLL_NFC, _handle_start_enrollment, _ENROLL_SCHEMA, None),
+        (SERVICE_CANCEL_NFC, _handle_cancel_enrollment, _ENTRY_SCHEMA, None),
+        (SERVICE_REMOVE_NFC, _handle_remove_nfc_card, _REMOVE_NFC_SCHEMA, None),
+    ):
+        kwargs: dict = {"schema": schema} if schema is not None else {}
+        if response is not None:
+            kwargs["supports_response"] = response
+        hass.services.async_register(DOMAIN, service, handler, **kwargs)
+
+
 def async_setup_services(hass: HomeAssistant) -> None:
     """Register the guest-pass and doorbell services (once per integration)."""
     if hass.services.has_service(DOMAIN, SERVICE_CREATE):
@@ -292,6 +650,12 @@ def async_setup_services(hass: HomeAssistant) -> None:
         SERVICE_DOORBELL,
         _handle_doorbell,
         schema=_DOORBELL_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_LIST_GUARDS,
+        _handle_list_guards,
+        supports_response=SupportsResponse.ONLY,
     )
 
 

@@ -15,6 +15,64 @@ _Nothing yet._
 
 Releases of this fork ([Si-Al-Ri/hass-unifi-access-advanced](https://github.com/Si-Al-Ri/hass-unifi-access-advanced)).
 
+## [3.3.0] - 2026-08-24
+
+### Added
+- **User management.** Create UniFi Access users, hand out PIN codes, learn NFC
+  cards at any reader, assign access policies, deactivate and delete — all from
+  Home Assistant. Off by default: the actions can grant somebody access to a
+  door, so they are only registered once enabled for the config entry under
+  **Settings → Devices & Services → UniFi Access → Configure**. Needs the
+  **User** and **Credential** permissions on the API token.
+- **New dashboard card `custom:unifi-access-management-card`** with tabs for
+  users and guests. The guests tab embeds the existing guest-pass card, so
+  nothing about guest passes changes. Which tabs are shown, in which order, and
+  which actions this particular dashboard may perform are all configurable in
+  the visual editor — a card in the hallway can list users without being able
+  to change anything, and deleting is opt-in.
+- **NFC cards are learned at the reader.** Pick a user, press *Learn card*,
+  choose a reader, hold the card against it. Any reader that reports the
+  ability works. The reader grants no access while it waits and is released
+  automatically after a minute, by the cancel button, or on the next start if
+  Home Assistant restarted mid-enrollment. A card that already belongs to
+  somebody else is refused **by name**; transferring it needs a confirmation.
+- **PIN codes are validated.** The API accepts any PIN at all — including one
+  of the wrong length, which then never works at the door. The length is
+  measured from a code the controller issues, and PINs of one repeated digit or
+  a run like `123456` are rejected. A PIN is shown once; UniFi stores only a
+  hash.
+- **Changes are staged, not sent on touch.** Editing a user's name, mail
+  address or access policies only shows a *Save* button; nothing is sent until
+  it is pressed. On a wall-mounted tablet a stray tap must not alter anybody's
+  access.
+- **Diagnostic sensor "NFC Enrollment"** so an automation can react when a card
+  has been learned.
+- **A doorbell recipient's account type** is shown as a small icon: local UniFi
+  OS account or cloud account.
+
+### Changed
+- **Doorbell recipients now come from the websocket.** The controller reports
+  each door's guard list with names, so the recipients are known without the
+  permission that reading users needs — and somebody deleted in UniFi drops out
+  of the choice on their own. The card editor offers the door's real recipients
+  instead of every account.
+- The action `list_users` was renamed to **`list_guards`** (response key
+  `guards`) to make room for the new user-management action of that name.
+- The guest-pass card's **extend form now opens inside the guest's own block**
+  instead of at the bottom of the card, so it is obvious who is being extended.
+
+### Fixed
+- **Italian, Dutch and Chinese translations completed** — 43 entity and action
+  strings were still falling back to English.
+
+### Documented
+- A doorbell ring only reaches the API when the person it is meant for holds an
+  **admin role in Access** ("View Only" is enough). Without it the controller
+  stays silent: no event, no card entry, no name. This is how Ubiquiti's API
+  behaves and nothing the integration can work around.
+- Two-step authentication for unlock modes is not exposed by the API and can
+  only be changed in the UniFi console.
+
 ## [3.2.5] - 2026-08-19
 
 ### Fixed

@@ -15,6 +15,7 @@ import ssl
 import time
 from typing import TYPE_CHECKING, Any
 import unicodedata
+from urllib.parse import urlparse
 
 import aiohttp
 from unifi_access_api import (
@@ -51,15 +52,26 @@ from .const import (
     ACCESS_METHOD_CAPABILITY_TOKENS,
     ANTI_SPOOFING_COMBOS,
     ANTI_SPOOFING_OPTION_BY_PAIR,
+    CAPABILITY_REGISTER_CARD,
     DOOR_TYPE_LOCK,
     DOORBELL_START_EVENT,
     DOORBELL_STOP_EVENT,
+    GATE_CONTROL_COMMANDS,
+    GATE_MODE_MOMENTARY,
+    GUARD_NAME_TTL,
+    NFC_POLL_EMPTY_CODE,
+    USER_STATUSES,
 )
 
 if TYPE_CHECKING:
     from .capture import CaptureStore
 
 _LOGGER = logging.getLogger(__name__)
+
+
+# Port the UniFi Access developer API listens on when the configured host does
+# not name one.
+_DEVELOPER_API_PORT = 12445
 
 
 def _normalize_name(name: str) -> str:
@@ -69,7 +81,60 @@ def _normalize_name(name: str) -> str:
     return unicodedata.normalize("NFC", name.strip())
 
 
-EventListener = Callable[[str, dict[str, str]], None]
+def _developer_api_base(host: str) -> str:
+    """Return the developer API base URL for a configured host.
+
+    The host is resolved the same way the API client resolves it, so requests
+    sent directly and requests sent through the client reach the same address:
+    a scheme is optional, an explicit port wins over the default, and an IPv6
+    literal keeps its brackets. An unparsable host is passed through so the
+    resulting request fails with a clear connection error.
+    """
+    candidate = host if "://" in host else f"https://{host}"
+    try:
+        parsed = urlparse(candidate)
+        hostname = parsed.hostname
+        port = parsed.port or _DEVELOPER_API_PORT
+    except ValueError:
+        return f"https://{host}"
+    if not hostname:
+        return f"https://{host}"
+    if ":" in hostname:
+        hostname = f"[{hostname}]"
+    return f"https://{hostname}:{port}"
+
+
+def user_display_name(entry: Any) -> str:
+    """Return the name to show for a user record, or an empty string.
+
+    The endpoints disagree on the field: a user record carries ``full_name``,
+    while the owner embedded in an NFC card carries ``name``.
+    """
+    if not isinstance(entry, dict):
+        return ""
+    name = entry.get("full_name") or entry.get("name") or entry.get("alias") or ""
+    if not str(name).strip():
+        name = " ".join(
+            part for part in (entry.get("first_name"), entry.get("last_name")) if part
+        )
+    return str(name).strip()
+
+
+class ApiCodeError(RuntimeError):
+    """The developer API answered with a non-SUCCESS code.
+
+    Subclasses ``RuntimeError`` so every existing caller keeps working; the
+    ``code`` is only needed where a specific one has to be told apart, such as
+    an NFC card that already belongs to somebody else.
+    """
+
+    def __init__(self, code: str, message: str) -> None:
+        """Store the controller's code alongside the message."""
+        super().__init__(message)
+        self.code = code
+
+
+EventListener = Callable[[str, dict[str, Any]], None]
 
 
 @dataclass
@@ -88,6 +153,9 @@ class DoorState:
     open_time: int = 0
     close_time: int = 0
     obstruction_detected: bool = False
+    # How the gate is driven; see GATE_MODES. Defaults to the pulse that every
+    # gate accepts, so the behaviour only changes when explicitly selected.
+    gate_mode: str = GATE_MODE_MOMENTARY
     doorbell_request_id: str | None = None
     thumbnail: bytes | None = None
     thumbnail_last_updated: datetime | None = None
@@ -141,7 +209,7 @@ class DoorState:
         if listeners and listener in listeners:
             listeners.remove(listener)
 
-    def trigger_event(self, event: str, attributes: dict[str, str]) -> None:
+    def trigger_event(self, event: str, attributes: dict[str, Any]) -> None:
         """Trigger all listeners for a given event."""
         for listener in self._event_listeners.get(event, []):
             listener(event, attributes)
@@ -154,6 +222,10 @@ _READER_CAPABILITIES = frozenset({"is_reader", "identity_is_reader"})
 # Capabilities that identify a hub / controller (UAH, UGT, …). Used to map a
 # door's hub type/id at setup instead of waiting for a WS device update.
 _HUB_CAPABILITIES = frozenset({"is_hub", "identity_is_hub"})
+
+# Upper bound on the pages fetched when listing users for the card editor, so a
+# very large installation cannot stall the call.
+_MAX_USER_PAGES = 20
 
 # Time window (seconds) for collapsing the same physical access arriving via
 # both insights.add and logs.add.
@@ -286,15 +358,29 @@ class UnifiAccessHub:
         # events that report a device/hub MAC instead of the door UUID.
         self._device_door_map: dict[str, str] = {}
 
+        # Door id → the guard ids the controller reports for that door. The
+        # reported list is complete, so it is the authority on who currently
+        # exists — a deleted user simply stops appearing in it.
+        self.door_guards: dict[str, list[str]] = {}
+
+        # Door-guard user id → display name, restored from the Store. Read on
+        # the doorbell path, refreshed in the background.
+        self.guard_names: dict[str, str] = {}
+        self.save_guard_names: Callable[[], Coroutine[Any, Any, None]] | None = None
+        # Guard id → monotonic timestamp of the last successful lookup.
+        self._guard_name_checked: dict[str, float] = {}
+        # User id → name, preloaded at setup so even the first ring can show a
+        # name. Memory only: only people who actually ring are persisted, so a
+        # large installation never writes its whole user list to disk.
+        self._user_names: dict[str, str] = {}
+
         # Per-reader settings restored from the Store, keyed by device id.
         # Seeded into each ReaderState as the reader is discovered.
         self.restored_reader_settings: dict[str, dict] = {}
 
         # Set by __init__.py to persist the reader settings that the controller
         # does not report reliably.
-        self.save_reader_settings: (
-            Callable[[], Coroutine[Any, Any, None]] | None
-        ) = None
+        self.save_reader_settings: Callable[[], Coroutine[Any, Any, None]] | None = None
 
         # Capture images: door id → (capture id, monotonic ts) awaiting the
         # thumbnail that the controller publishes shortly after the event.
@@ -345,11 +431,8 @@ class UnifiAccessHub:
     # ------------------------------------------------------------------
 
     def _device_api_url(self, path: str) -> str:
-        """Build a full URL for the device API."""
-        host = self._host
-        if ":" not in host:
-            host = f"{host}:12445"
-        return f"https://{host}{path}"
+        """Build a full URL for the developer API."""
+        return f"{_developer_api_base(self._host)}{path}"
 
     def _api_headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self._api_token}"}
@@ -643,10 +726,14 @@ class UnifiAccessHub:
         *,
         json_body: dict | None = None,
         params: dict[str, str] | None = None,
+        allow_codes: tuple[str, ...] = (),
     ) -> dict:
         """Call the UniFi Access developer API and return the parsed JSON.
 
-        Raises RuntimeError on a transport error or a non-SUCCESS response.
+        Raises RuntimeError on a transport error, and ``ApiCodeError`` on a
+        non-SUCCESS response. Codes listed in ``allow_codes`` are returned to
+        the caller instead — the NFC enrollment poll reports "no card yet" as
+        an error code, which is a normal state and not a failure.
         """
         if self._session is None:
             raise RuntimeError("No HTTP session available")
@@ -665,11 +752,460 @@ class UnifiAccessHub:
                 data = await resp.json()
         except Exception as err:
             raise RuntimeError(f"{method} {path} failed: {err}") from err
-        if data.get("code") != "SUCCESS":
-            raise RuntimeError(
-                f"{method} {path}: {data.get('msg') or data.get('code')}"
-            )
+        code = str(data.get("code") or "")
+        if code != "SUCCESS" and code not in allow_codes:
+            raise ApiCodeError(code, f"{method} {path}: {data.get('msg') or code}")
         return data
+
+    async def async_unlock_door(
+        self, door_id: str, *, control_cmd: str | None = None
+    ) -> None:
+        """Unlock a door, optionally as a UA Hub Gate directional command.
+
+        Without ``control_cmd`` this is the plain unlock pulse every door
+        accepts. With one, the request carries the ``open`` / ``close`` /
+        ``stop`` command that only a UA Hub Gate in three-button mode honours
+        (API ref 7.9).
+        """
+        if control_cmd is None:
+            await self.client.unlock_door(door_id)
+            return
+        if control_cmd not in GATE_CONTROL_COMMANDS:
+            raise ValueError(f"Unsupported gate control command: {control_cmd}")
+        await self._developer_api(
+            "PUT",
+            f"/api/v1/developer/doors/{door_id}/unlock",
+            params={"control_cmd": control_cmd},
+        )
+
+    async def async_fetch_user_name(self, user_id: str) -> str | None:
+        """Return a user's display name, or None when it cannot be resolved."""
+        try:
+            data = await self._developer_api(
+                "GET", f"/api/v1/developer/users/{user_id}"
+            )
+        except RuntimeError as err:
+            _LOGGER.debug("Could not resolve user %s: %s", user_id, err)
+            return None
+        user = data.get("data")
+        if not isinstance(user, dict):
+            return None
+        return user_display_name(user) or None
+
+    async def async_fetch_user_records(
+        self, *, page_size: int = 100
+    ) -> list[dict[str, Any]]:
+        """Return every user record, following pagination.
+
+        Stops at ``_MAX_USER_PAGES`` so a very large installation cannot stall
+        the call.
+        """
+        records: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for page in range(1, _MAX_USER_PAGES + 1):
+            data = await self._developer_api(
+                "GET",
+                "/api/v1/developer/users",
+                params={"page_num": str(page), "page_size": str(page_size)},
+            )
+            entries = data.get("data")
+            if not isinstance(entries, list) or not entries:
+                break
+            added = 0
+            for entry in entries:
+                user_id = entry.get("id") if isinstance(entry, dict) else None
+                if not user_id or str(user_id) in seen:
+                    continue
+                seen.add(str(user_id))
+                records.append(entry)
+                added += 1
+            # A short page ends the walk; a page of nothing new means the
+            # controller ignored the page number, so walking on is pointless.
+            if len(entries) < page_size or not added:
+                break
+        return records
+
+    async def async_fetch_users(self, *, page_size: int = 100) -> list[dict[str, str]]:
+        """Return every user as ``{"id": …, "name": …}``.
+
+        The fallback for the card editor's choice, used only until the
+        controller has reported a door's own guards.
+        """
+        return [
+            {
+                "id": str(entry["id"]),
+                # Never empty: an unnamed user still has to be selectable.
+                "name": user_display_name(entry) or str(entry["id"]),
+            }
+            for entry in await self.async_fetch_user_records(page_size=page_size)
+        ]
+
+    async def async_prime_user_names(self) -> None:
+        """Preload the user names so the very first ring can already show one.
+
+        Runs as a background task, so a slow or unreachable controller cannot
+        delay setup. Failure is not fatal: the per-ring lookup still fills the
+        cache, one ring later.
+        """
+        try:
+            users = await self.async_fetch_users()
+        except RuntimeError as err:
+            _LOGGER.debug("Could not preload user names: %s", err)
+            return
+        self._user_names = {user["id"]: user["name"] for user in users}
+        _LOGGER.debug("Preloaded %d user names", len(self._user_names))
+
+    def adopt_user_names(self, names: dict[str, str]) -> None:
+        """Seed the looked-up name cache from an earlier cache file."""
+        self._user_names.update(names)
+
+    async def _learn_guards(self, door_id: str, guards: Any) -> None:
+        """Adopt the doorbell recipients a location update reports for a door.
+
+        The controller sends the door's complete guard list with names, so the
+        recipients are known without querying the user API — which needs a
+        permission the integration otherwise does not require. Because the list
+        is complete, it also decides who no longer exists: a name that appears
+        in no door's list any more is dropped, so deleted users do not linger.
+
+        A location update without a ``guard`` field says nothing about the
+        recipients and must not be read as "there are none".
+        """
+        if not isinstance(guards, list):
+            return
+
+        roster: list[str] = []
+        names: dict[str, str] = {}
+        for guard in guards:
+            if not isinstance(guard, dict):
+                continue
+            guard_id = str(guard.get("id") or "")
+            if not guard_id:
+                continue
+            name = (
+                str(guard.get("name") or "").strip()
+                or " ".join(
+                    part
+                    for part in (guard.get("first_name"), guard.get("last_name"))
+                    if part
+                ).strip()
+            )
+            roster.append(guard_id)
+            if name:
+                names[guard_id] = name
+
+        changed = self.door_guards.get(door_id) != roster
+        self.door_guards[door_id] = roster
+        for guard_id, name in names.items():
+            if self.guard_names.get(guard_id) != name:
+                self.guard_names[guard_id] = name
+                changed = True
+
+        # Only the reported names are cleaned up here: a name no door names any
+        # more belongs to a user that was removed in UniFi.
+        known = {guard_id for ids in self.door_guards.values() for guard_id in ids}
+        for stale in [g for g in self.guard_names if g not in known]:
+            del self.guard_names[stale]
+            self._guard_name_checked.pop(stale, None)
+            changed = True
+
+        if changed and self.save_guard_names is not None:
+            await self.save_guard_names()
+
+    def guard_choices(self) -> list[dict[str, str]]:
+        """Return the doorbell recipients that can be picked, newest names."""
+        choices: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for guard_ids in self.door_guards.values():
+            for guard_id in guard_ids:
+                if guard_id in seen:
+                    continue
+                seen.add(guard_id)
+                choices.append(
+                    {"id": guard_id, "name": self.guard_name(guard_id) or guard_id}
+                )
+        return choices
+
+    def guard_name(self, guard_id: str) -> str:
+        """Return a known name for a guard id, or an empty string.
+
+        What the controller reported for the door wins over what was read from
+        the user API, because it is what this door currently rings.
+        """
+        return self.guard_names.get(guard_id) or self._user_names.get(guard_id, "")
+
+    def guard_display_name(self, guard_ids: list[str]) -> str:
+        """Return the known names for guard ids, joined for display."""
+        names = [name for gid in guard_ids if (name := self.guard_name(gid))]
+        return ", ".join(names)
+
+    def refresh_guard_names(self, guard_ids: list[str]) -> None:
+        """Resolve guard names in the background, off the doorbell path.
+
+        Only needed for a controller that does not report its guard lists: a
+        reported guard already carries a current name, so looking it up would
+        be a pointless call for a permission the token may not even have.
+        Unknown ids are looked up at once; known ones only after
+        ``GUARD_NAME_TTL`` so repeated ringing does not hammer the controller.
+        """
+        now = time.monotonic()
+        reported = {guard for ids in self.door_guards.values() for guard in ids}
+        pending = [
+            guard_id
+            for guard_id in guard_ids
+            if guard_id not in reported
+            and (
+                not self.guard_name(guard_id)
+                or now - self._guard_name_checked.get(guard_id, 0.0) > GUARD_NAME_TTL
+            )
+        ]
+        if pending and self.create_task:
+            self.create_task(self._async_resolve_guard_names(pending))
+
+    async def _async_resolve_guard_names(self, guard_ids: list[str]) -> None:
+        """Look up guard names the controller did not report itself.
+
+        Kept apart from the reported names, which are the ones cleaned up
+        against the guard lists — a looked-up name has no list to check it
+        against and would be thrown away on the next update.
+        """
+        for guard_id in guard_ids:
+            name = await self.async_fetch_user_name(guard_id)
+            self._guard_name_checked[guard_id] = time.monotonic()
+            if name:
+                self._user_names[guard_id] = name
+
+    # ------------------------------------------------------------------
+    # User management
+    # ------------------------------------------------------------------
+
+    async def async_get_user(self, user_id: str) -> dict[str, Any] | None:
+        """Fetch one user record, or None when it holds nothing usable.
+
+        A deleted user still answers with SUCCESS and an empty payload, so the
+        response body decides, not the status code.
+        """
+        try:
+            data = await self._developer_api(
+                "GET", f"/api/v1/developer/users/{user_id}"
+            )
+        except RuntimeError as err:
+            _LOGGER.debug("Could not fetch user %s: %s", user_id, err)
+            return None
+        user = data.get("data")
+        if not isinstance(user, dict) or not user.get("id"):
+            return None
+        return user
+
+    async def async_create_user(
+        self,
+        *,
+        first_name: str,
+        last_name: str,
+        email: str | None = None,
+        employee_number: str | None = None,
+    ) -> dict[str, Any]:
+        """Create a user and return the created record."""
+        payload: dict[str, Any] = {
+            "first_name": first_name,
+            "last_name": last_name,
+        }
+        if email:
+            payload["user_email"] = email
+        if employee_number:
+            payload["employee_number"] = employee_number
+        data = await self._developer_api(
+            "POST", "/api/v1/developer/users", json_body=payload
+        )
+        user = data.get("data")
+        if not isinstance(user, dict) or not user.get("id"):
+            raise RuntimeError("User creation returned no user id")
+        return user
+
+    async def async_update_user(self, user_id: str, fields: dict[str, Any]) -> None:
+        """Update a user's details. Only the given fields are sent."""
+        if not fields:
+            return
+        await self._developer_api(
+            "PUT", f"/api/v1/developer/users/{user_id}", json_body=fields
+        )
+
+    async def async_set_user_status(self, user_id: str, status: str) -> None:
+        """Activate or deactivate a user."""
+        if status not in USER_STATUSES:
+            raise ValueError(f"Unsupported user status: {status}")
+        await self.async_update_user(user_id, {"status": status})
+
+    async def async_delete_user(self, user_id: str) -> None:
+        """Permanently delete a user.
+
+        The controller only deletes a deactivated user, and answers an attempt
+        on an active one with a bare "Server system error" — so the caller has
+        to deactivate first; this does not paper over that.
+        """
+        await self._developer_api("DELETE", f"/api/v1/developer/users/{user_id}")
+
+    async def async_assign_user_pin(self, user_id: str, pin: str) -> None:
+        """Assign a PIN code to a user, replacing any previous one."""
+        await self._developer_api(
+            "PUT",
+            f"/api/v1/developer/users/{user_id}/pin_codes",
+            json_body={"pin_code": pin},
+        )
+
+    async def async_remove_user_pin(self, user_id: str) -> None:
+        """Remove a user's PIN code."""
+        await self._developer_api(
+            "DELETE", f"/api/v1/developer/users/{user_id}/pin_codes"
+        )
+
+    async def async_assign_user_nfc(
+        self, user_id: str, token: str, *, force: bool = False
+    ) -> None:
+        """Assign an NFC card to a user.
+
+        Without ``force`` the controller refuses a card that belongs to someone
+        else — which is the safety net that keeps an enrollment from quietly
+        taking a card away from its owner.
+        """
+        await self._developer_api(
+            "PUT",
+            f"/api/v1/developer/users/{user_id}/nfc_cards",
+            json_body={"token": token, "force_add": force},
+        )
+
+    async def async_remove_user_nfc(self, user_id: str, token: str) -> None:
+        """Unassign an NFC card from a user."""
+        await self._developer_api(
+            "PUT",
+            f"/api/v1/developer/users/{user_id}/nfc_cards/delete",
+            json_body={"token": token},
+        )
+
+    async def async_get_nfc_card(self, token: str) -> dict[str, Any] | None:
+        """Fetch an NFC card by token, or None when it is unknown.
+
+        Used before assigning so a card that is already taken can be reported
+        with its owner's name instead of a bare error code.
+        """
+        try:
+            data = await self._developer_api(
+                "GET", f"/api/v1/developer/credentials/nfc_cards/tokens/{token}"
+            )
+        except RuntimeError as err:
+            _LOGGER.debug("Could not look up NFC card: %s", err)
+            return None
+        card = data.get("data")
+        return card if isinstance(card, dict) else None
+
+    async def async_start_nfc_session(
+        self, device_id: str, *, reset_ua_card: bool = False
+    ) -> str:
+        """Open an NFC enrollment session on a reader and return its id.
+
+        The reader stops granting normal access for as long as the session is
+        open, so the caller must make sure it is closed again.
+        """
+        data = await self._developer_api(
+            "POST",
+            "/api/v1/developer/credentials/nfc_cards/sessions",
+            json_body={"device_id": device_id, "reset_ua_card": reset_ua_card},
+        )
+        session_id = (data.get("data") or {}).get("session_id")
+        if not session_id:
+            raise RuntimeError("NFC enrollment returned no session id")
+        return str(session_id)
+
+    async def async_poll_nfc_session(self, session_id: str) -> dict[str, str] | None:
+        """Return the card read in a session, or None while none is present.
+
+        "No card yet" arrives as a non-SUCCESS code, so it is allowed through
+        rather than raised. The card number comes back as ``id``, not
+        ``card_id`` as the API reference claims.
+        """
+        data = await self._developer_api(
+            "GET",
+            f"/api/v1/developer/credentials/nfc_cards/sessions/{session_id}",
+            allow_codes=(NFC_POLL_EMPTY_CODE,),
+        )
+        if str(data.get("code")) != "SUCCESS":
+            return None
+        card = data.get("data")
+        if not isinstance(card, dict) or not card.get("token"):
+            return None
+        return {
+            "token": str(card["token"]),
+            "card_id": str(card.get("id") or card.get("card_id") or ""),
+        }
+
+    async def async_close_nfc_session(self, session_id: str) -> None:
+        """Close an enrollment session so the reader works normally again."""
+        await self._developer_api(
+            "DELETE", f"/api/v1/developer/credentials/nfc_cards/sessions/{session_id}"
+        )
+
+    async def async_fetch_access_policies(self) -> list[dict[str, Any]]:
+        """Return the access policies that can be assigned to a user."""
+        data = await self._developer_api("GET", "/api/v1/developer/access_policies")
+        entries = data.get("data")
+        if not isinstance(entries, list):
+            return []
+        return [
+            {
+                "id": str(entry["id"]),
+                "name": str(entry.get("name") or entry["id"]),
+                "resources": len(entry.get("resources") or []),
+            }
+            for entry in entries
+            if isinstance(entry, dict) and entry.get("id")
+        ]
+
+    async def async_fetch_user_policies(self, user_id: str) -> list[str]:
+        """Return the ids of the policies assigned directly to a user.
+
+        The user list carries no policies at all, so they have to be read per
+        user. Policies inherited from a user group are deliberately excluded:
+        the per-user assignment cannot remove them, so showing them as the
+        user's own would offer a change that silently does nothing.
+        """
+        data = await self._developer_api(
+            "GET",
+            f"/api/v1/developer/users/{user_id}/access_policies",
+            params={"only_user_policies": "true"},
+        )
+        entries = data.get("data")
+        if not isinstance(entries, list):
+            return []
+        return [
+            str(entry["id"])
+            for entry in entries
+            if isinstance(entry, dict) and entry.get("id")
+        ]
+
+    async def async_assign_access_policies(
+        self, user_id: str, policy_ids: list[str]
+    ) -> None:
+        """Replace a user's access policies. An empty list removes them all."""
+        await self._developer_api(
+            "PUT",
+            f"/api/v1/developer/users/{user_id}/access_policies",
+            json_body={"access_policy_ids": policy_ids},
+        )
+
+    def enrollment_readers(self) -> list[dict[str, str]]:
+        """Return the readers that can enroll an NFC card.
+
+        Filtered on the reported capability rather than on model names, so
+        hardware nobody here has tried still works.
+        """
+        return [
+            {"id": reader.device_id, "name": reader.name}
+            for reader in self.readers.values()
+            if any(
+                CAPABILITY_REGISTER_CARD in capability
+                for capability in reader.capabilities
+            )
+        ]
 
     async def async_generate_pin(self) -> str:
         """Generate a fresh PIN code.
@@ -987,6 +1523,44 @@ class UnifiAccessHub:
         )
         self._notify_doors_updated()
 
+    @staticmethod
+    def _reported_guard_ids(data: Any) -> list[str]:
+        """Return the guard ids a doorbell payload reports, if any.
+
+        Only the remote-view payload declares the field, so it is read
+        defensively; a value of an unexpected type is ignored rather than
+        breaking the doorbell handler.
+        """
+        guard_ids = getattr(data, "door_guard_ids", None)
+        if isinstance(guard_ids, (list, tuple)):
+            return [str(guard_id) for guard_id in guard_ids if guard_id]
+        return []
+
+    def _doorbell_start_attributes(self, state: DoorState, data: Any) -> dict[str, Any]:
+        """Build the attributes published for a doorbell press.
+
+        ``guard_ids`` names the users the controller notifies for this ring;
+        ``guard_names`` resolves them for humans. Both stay out of the
+        attributes unless the controller reports something, so doors without an
+        intercom are unaffected. Names come from the cache only — a lookup must
+        never delay a ring — and unknown ids are resolved in the background.
+        """
+        attributes: dict[str, Any] = {
+            "door_name": state.name,
+            "door_id": state.id,
+            "type": DOORBELL_START_EVENT,
+        }
+        guard_ids = self._reported_guard_ids(data)
+        if guard_ids:
+            attributes["guard_ids"] = guard_ids
+            names = [
+                name for guard_id in guard_ids if (name := self.guard_name(guard_id))
+            ]
+            if names:
+                attributes["guard_names"] = names
+            self.refresh_guard_names(guard_ids)
+        return attributes
+
     async def _handle_remote_view(self, msg: WebsocketMessage) -> None:
         """Handle remote_view (doorbell press start) messages."""
         update: RemoteView = msg  # type: ignore[assignment]
@@ -1002,11 +1576,7 @@ class UnifiAccessHub:
             return
 
         state.doorbell_request_id = update.data.request_id
-        event_attributes = {
-            "door_name": state.name,
-            "door_id": state.id,
-            "type": DOORBELL_START_EVENT,
-        }
+        event_attributes = self._doorbell_start_attributes(state, update.data)
         _LOGGER.info(
             "Doorbell press on %s request id %s",
             door_name,
@@ -1023,6 +1593,7 @@ class UnifiAccessHub:
             result="",
             reader="",
             kind="doorbell",
+            guard_ids=event_attributes.get("guard_ids"),
         )
 
     async def _handle_remote_view_change(self, msg: WebsocketMessage) -> None:
@@ -1201,6 +1772,7 @@ class UnifiAccessHub:
         result: str,
         reader: str,
         kind: str = "",
+        guard_ids: list[str] | None = None,
     ) -> None:
         """Fire the additive "last_access" event for a door, deduplicated.
 
@@ -1225,6 +1797,10 @@ class UnifiAccessHub:
                 "reader": reader,
                 "kind": kind,
                 "capture_id": await self._capture_for_event(state.id),
+                # Joined for the sensor history, which stores plain strings:
+                # the names are shown, the ids let a card filter by recipient.
+                "guard": self.guard_display_name(guard_ids or []),
+                "guard_id": ",".join(guard_ids or []),
             },
         )
 
@@ -1409,11 +1985,7 @@ class UnifiAccessHub:
             return
 
         state.doorbell_request_id = update.data.request_id
-        event_attributes = {
-            "door_name": state.name,
-            "door_id": state.id,
-            "type": DOORBELL_START_EVENT,
-        }
+        event_attributes = self._doorbell_start_attributes(state, update.data)
         _LOGGER.info("Hardware doorbell press on %s (%s)", door_name, door_id)
         self._notify_doors_updated()
         state.trigger_event("doorbell_press", event_attributes)
@@ -1426,6 +1998,7 @@ class UnifiAccessHub:
             result="",
             reader="",
             kind="doorbell",
+            guard_ids=event_attributes.get("guard_ids"),
         )
 
         # Schedule automatic stop after 2 seconds
@@ -1541,6 +2114,8 @@ class UnifiAccessHub:
         state = self.doors.get(door_id)
         if state is None:
             return
+
+        await self._learn_guards(door_id, getattr(update.data, "guard", None))
 
         ws_state = update.data.state
         if ws_state is not None:

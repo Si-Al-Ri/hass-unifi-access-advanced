@@ -1,18 +1,22 @@
 """Platform for sensor integration."""
 
 from datetime import UTC, datetime
+from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.util import dt as dt_util
 
-from . import UnifiAccessConfigEntry
+from . import UnifiAccessConfigEntry, user_management_enabled
+from .const import DOMAIN, ENROLL_STATES
 from .coordinator import UnifiAccessCoordinator
 from .entity import UnifiAccessDoorDeviceMixin, UnifiAccessDoorEntity
 from .hub import DoorState
+from .user_manager import UserManager
 
 PARALLEL_UPDATES = 0
 
@@ -42,6 +46,10 @@ async def async_setup_entry(
         async_add_entities(
             UnifiAccessLastAccessSensor(door) for door in data.coordinator.data.values()
         )
+
+    # Only meaningful where user management is switched on.
+    if user_management_enabled(config_entry):
+        async_add_entities([UnifiAccessEnrollmentSensor(data.users, config_entry)])
 
 
 class TemporaryLockRuleSensorEntity(UnifiAccessDoorEntity, SensorEntity):
@@ -100,6 +108,10 @@ _EVENT_KEYS = (
     "reader",
     "kind",
     "capture_id",
+    # Doorbell rings only: the notified guards, names for display and ids so a
+    # card can show only the rings meant for a given person.
+    "guard",
+    "guard_id",
 )
 
 
@@ -169,7 +181,7 @@ class UnifiAccessLastAccessSensor(
         await super().async_will_remove_from_hass()
         self.door.remove_event_listener("last_access", self._handle_access)
 
-    def _handle_access(self, event: str, attributes: dict[str, str]) -> None:
+    def _handle_access(self, event: str, attributes: dict[str, Any]) -> None:
         """Record a last-access event from the hub.
 
         ``kind == "doorbell"`` is appended to the events history only — the
@@ -189,6 +201,8 @@ class UnifiAccessLastAccessSensor(
             "reader": attributes.get("reader", ""),
             "kind": kind,
             "capture_id": attributes.get("capture_id", ""),
+            "guard": attributes.get("guard", ""),
+            "guard_id": attributes.get("guard_id", ""),
         }
         if not kind:
             self._timestamp = now
@@ -196,3 +210,48 @@ class UnifiAccessLastAccessSensor(
         self._history.insert(0, entry)
         del self._history[_MAX_HISTORY:]
         self.async_write_ha_state()
+
+
+class UnifiAccessEnrollmentSensor(SensorEntity):
+    """Progress of the running NFC card enrollment.
+
+    Exists so an automation can react to a learned card — and so it is visible
+    that a reader is currently out of service for normal access.
+    """
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_translation_key = "nfc_enrollment"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ENROLL_STATES
+
+    def __init__(self, users: UserManager, entry: UnifiAccessConfigEntry) -> None:
+        """Initialize the enrollment sensor."""
+        self._users = users
+        self._attr_unique_id = f"{entry.entry_id}_nfc_enrollment"
+
+    async def async_added_to_hass(self) -> None:
+        """Follow the manager's state changes."""
+        await super().async_added_to_hass()
+        self.async_on_remove(self._users.add_listener(self.async_write_ha_state))
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        """Get device information."""
+        return DeviceInfo(
+            identifiers={(DOMAIN, "unifi_access_all_doors")},
+            name="All Doors",
+            model="UAH",
+            manufacturer="Unifi",
+        )
+
+    @property
+    def native_value(self) -> str:
+        """Return the current enrollment state."""
+        return self._users.enrollment_state
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return who and which reader the enrollment is about."""
+        return self._users.enrollment_detail

@@ -25,6 +25,7 @@ _LOGGER = logging.getLogger(__name__)
 _CARD_FILENAMES = (
     "unifi_access_guest_card.js",
     "unifi_access_last_access_card.js",
+    "unifi_access_management_card.js",
 )
 _REGISTERED_KEY = f"{DOMAIN}_card_registered"
 

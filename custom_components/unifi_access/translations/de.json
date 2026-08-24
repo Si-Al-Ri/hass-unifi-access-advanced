@@ -106,22 +106,6 @@
       }
     },
     "select": {
-      "face_anti_spoofing": {
-        "name": "Gesichtserkennung Anti-Spoofing",
-        "state": {
-          "no_far": "Aus (große Reichweite)",
-          "no_medium": "Aus (mittlere Reichweite)",
-          "medium_near": "Mittel (kurze Reichweite)",
-          "high_near": "Hoch (kurze Reichweite)"
-        }
-      },
-      "pin_keypad_layout": {
-        "name": "PIN-Tastaturlayout",
-        "state": {
-          "standard": "Standard",
-          "shuffle": "Zufällig ausgewählt"
-        }
-      },
       "door_lock_rules": {
         "name": "Türschloss-Regel",
         "state": {
@@ -141,6 +125,29 @@
           "garage": "Garagentor",
           "gate": "Tor"
         }
+      },
+      "face_anti_spoofing": {
+        "name": "Gesichtserkennung Anti-Spoofing",
+        "state": {
+          "no_far": "Aus (große Reichweite)",
+          "no_medium": "Aus (mittlere Reichweite)",
+          "medium_near": "Mittel (kurze Reichweite)",
+          "high_near": "Hoch (kurze Reichweite)"
+        }
+      },
+      "gate_mode": {
+        "name": "Torsteuerungsmodus",
+        "state": {
+          "momentary": "Impuls",
+          "three_button": "Drei-Tasten (Auf/Zu/Stopp)"
+        }
+      },
+      "pin_keypad_layout": {
+        "name": "PIN-Tastaturlayout",
+        "state": {
+          "standard": "Standard",
+          "shuffle": "Zufällig ausgewählt"
+        }
       }
     },
     "sensor": {
@@ -157,6 +164,18 @@
       },
       "last_access": {
         "name": "Letzter Zutritt"
+      },
+      "nfc_enrollment": {
+        "name": "NFC-Anlernen",
+        "state": {
+          "idle": "Bereit",
+          "waiting": "Warte auf Karte",
+          "assigned": "Karte zugewiesen",
+          "conflict": "Karte bereits vergeben",
+          "timeout": "Zeit abgelaufen",
+          "failed": "Fehlgeschlagen",
+          "cancelled": "Abgebrochen"
+        }
       }
     },
     "switch": {
@@ -290,6 +309,19 @@
         "visitor_id": {
           "name": "Besucher-ID",
           "description": "ID des endgültig zu löschenden Gastzugangs."
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "UniFi Access — Optionen",
+        "data": {
+          "enable_user_management": "Benutzerverwaltung aktivieren"
+        },
+        "data_description": {
+          "enable_user_management": "Erlaubt der Integration, UniFi-Access-Benutzer sowie deren PIN- und NFC-Zugangsdaten anzulegen, zu ändern und zu löschen. Wer die Dashboard-Karte bedienen kann, kann damit Zutritt zu einer Tür gewähren — lass die Option also aus, solange du sie nicht brauchst."
         }
       }
     }

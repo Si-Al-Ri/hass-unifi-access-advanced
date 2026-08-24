@@ -125,6 +125,29 @@
           "garage": "Garagedeur",
           "gate": "Poort"
         }
+      },
+      "gate_mode": {
+        "name": "Bedieningsmodus poort",
+        "state": {
+          "momentary": "Puls",
+          "three_button": "Drie knoppen (open/dicht/stop)"
+        }
+      },
+      "face_anti_spoofing": {
+        "name": "Anti-spoofing gezichtsherkenning",
+        "state": {
+          "no_far": "Uit (groot bereik)",
+          "no_medium": "Uit (gemiddeld bereik)",
+          "medium_near": "Gemiddeld (klein bereik)",
+          "high_near": "Hoog (klein bereik)"
+        }
+      },
+      "pin_keypad_layout": {
+        "name": "Indeling pincodetoetsenbord",
+        "state": {
+          "standard": "Standaard",
+          "shuffle": "Willekeurig"
+        }
       }
     },
     "sensor": {
@@ -138,6 +161,21 @@
       },
       "door_lock_rule_ended_time": {
         "name": "Regel Eind Tijd"
+      },
+      "nfc_enrollment": {
+        "name": "NFC-registratie",
+        "state": {
+          "idle": "Inactief",
+          "waiting": "Wacht op kaart",
+          "assigned": "Kaart toegewezen",
+          "conflict": "Kaart al toegewezen",
+          "timeout": "Tijd verstreken",
+          "failed": "Mislukt",
+          "cancelled": "Geannuleerd"
+        }
+      },
+      "last_access": {
+        "name": "Laatste toegang"
       }
     },
     "switch": {
@@ -146,6 +184,30 @@
       },
       "lockdown": {
         "name": "Vergendeling"
+      },
+      "face_unlock": {
+        "name": "Gezichtsherkenning"
+      },
+      "nfc": {
+        "name": "NFC-kaart"
+      },
+      "bt_button": {
+        "name": "Mobiele knop"
+      },
+      "bt_tap": {
+        "name": "Mobiel tikken"
+      },
+      "pin_code": {
+        "name": "Pincode"
+      },
+      "wave": {
+        "name": "Handgebaar"
+      },
+      "qr_code": {
+        "name": "QR-code"
+      },
+      "touch_pass": {
+        "name": "Touch Pass"
       }
     },
     "button": {
@@ -189,6 +251,77 @@
         "visitor_id": {
           "name": "Bezoekers-ID",
           "description": "ID van de definitief te verwijderen gastpas."
+        }
+      }
+    },
+    "create_guest_pass": {
+      "name": "Gastpas aanmaken",
+      "description": "Maakt een UniFi Access-gastpas (bezoeker) met beperkte geldigheid aan, met pincode of QR-code.",
+      "fields": {
+        "name": {
+          "name": "Naam",
+          "description": "Naam van de gast."
+        },
+        "door_id": {
+          "name": "Deur-ID's",
+          "description": "Een of meer ID's van de deuren waartoe de gast toegang krijgt."
+        },
+        "valid_from": {
+          "name": "Geldig vanaf",
+          "description": "Begin van het toegangsvenster."
+        },
+        "valid_until": {
+          "name": "Geldig tot",
+          "description": "Einde van het toegangsvenster."
+        },
+        "credentials": {
+          "name": "Soorten toegangsbewijs",
+          "description": "Welke toegangsbewijzen worden uitgegeven — pincode, QR-code of beide."
+        }
+      }
+    },
+    "revoke_guest_pass": {
+      "name": "Gastpas intrekken",
+      "description": "Trekt een gastpas in: de pincode of QR-code werkt onmiddellijk niet meer.",
+      "fields": {
+        "visitor_id": {
+          "name": "Bezoekers-ID",
+          "description": "ID van de in te trekken gastpas."
+        }
+      }
+    },
+    "extend_guest_pass": {
+      "name": "Gastpas verlengen / heractiveren",
+      "description": "Kent een nieuw geldigheidsvenster toe aan een bestaande gastpas en activeert die opnieuw zonder de gast opnieuw aan te maken. De pincode of QR-code blijft gelijk.",
+      "fields": {
+        "visitor_id": {
+          "name": "Bezoekers-ID",
+          "description": "ID van de te verlengen gastpas."
+        },
+        "valid_from": {
+          "name": "Geldig vanaf",
+          "description": "Nieuw begin van het toegangsvenster."
+        },
+        "valid_until": {
+          "name": "Geldig tot",
+          "description": "Nieuw einde van het toegangsvenster."
+        }
+      }
+    },
+    "list_guest_passes": {
+      "name": "Gastpassen tonen",
+      "description": "Geeft de beschikbare deuren en alle geregistreerde gastpassen terug; gebruikt door de dashboardkaart."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "UniFi Access-opties",
+        "data": {
+          "enable_user_management": "Gebruikersbeheer inschakelen"
+        },
+        "data_description": {
+          "enable_user_management": "Laat de integratie UniFi Access-gebruikers en hun pincode- en NFC-gegevens aanmaken, wijzigen en verwijderen. Wie de dashboardkaart kan bedienen, kan daarmee toegang tot een deur verlenen — laat dit uit als je het niet nodig hebt."
         }
       }
     }

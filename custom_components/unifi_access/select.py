@@ -4,14 +4,22 @@ import logging
 from typing import ClassVar
 
 from homeassistant.components.select import SelectEntity
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import UnifiAccessConfigEntry, UnifiAccessData
-from .const import ANTI_SPOOFING_COMBOS, DOOR_TYPES
+from .const import (
+    ANTI_SPOOFING_COMBOS,
+    DOOR_TYPE_GARAGE,
+    DOOR_TYPE_GATE,
+    DOOR_TYPES,
+    GATE_MODE_MOMENTARY,
+    GATE_MODES,
+)
 from .coordinator import UnifiAccessCoordinator
-from .entity import UnifiAccessDoorEntity, UnifiAccessReaderEntity
+from .entity import UnifiAccessDoorEntity, UnifiAccessReaderEntity, manage_door_entities
 from .hub import DoorState, ReaderState, UnifiAccessHub
 
 PARALLEL_UPDATES = 1
@@ -41,6 +49,15 @@ async def async_setup_entry(
 
     _setup_entity_type_selects(config_entry, data, async_add_entities)
     _setup_reader_selects(data, async_add_entities)
+
+    # Gate wiring mode, alongside the cover entity it configures.
+    manage_door_entities(
+        config_entry,
+        data.coordinator,
+        async_add_entities,
+        lambda door: door.entity_type in (DOOR_TYPE_GARAGE, DOOR_TYPE_GATE),
+        lambda door_id: [GateControlModeSelect(data, door_id)],
+    )
 
 
 def _setup_entity_type_selects(
@@ -321,4 +338,55 @@ class EntityTypeSelect(UnifiAccessDoorEntity, SelectEntity):
     def _handle_coordinator_update(self) -> None:
         """Sync current option from door state on coordinator update."""
         self._attr_current_option = self.door.entity_type
+        self.async_write_ha_state()
+
+
+class GateControlModeSelect(UnifiAccessDoorEntity, SelectEntity):
+    """Select how a UA Hub Gate door is driven.
+
+    ``momentary`` pulses the unlock trigger and is what every gate accepts;
+    it is the default so an existing installation keeps behaving exactly as
+    before. ``three_button`` sends the directional open / close / stop
+    commands, which the controller only honours on a gate wired for
+    three-button mode. That wiring is not reported by the API, so it cannot be
+    detected and has to be selected here.
+
+    The choice is persisted in the integration's gate store, which is loaded
+    before the platforms are set up so the cover knows the mode when it first
+    publishes its supported features.
+    """
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_translation_key = "gate_mode"
+    _attr_options: ClassVar[list[str]] = GATE_MODES
+
+    def __init__(self, data: UnifiAccessData, door_id: str) -> None:
+        """Initialize the gate control mode select."""
+        super().__init__(data.coordinator, data.coordinator.data[door_id])
+        self._data = data
+        self._attr_unique_id = f"{door_id}_gate_mode"
+        self._attr_current_option = self.door.gate_mode
+
+    async def async_select_option(self, option: str) -> None:
+        """Persist the chosen mode and apply it to the door state."""
+        if option not in GATE_MODES:
+            raise HomeAssistantError(f"Invalid gate control mode: {option}")
+        self.door.gate_mode = option
+        self._attr_current_option = option
+        # Only non-default modes are stored, so a missing entry unambiguously
+        # means the momentary default.
+        await self._data.gate_store.async_save(
+            {
+                door_id: door_state.gate_mode
+                for door_id, door_state in self._data.coordinator.data.items()
+                if door_state.gate_mode != GATE_MODE_MOMENTARY
+            }
+        )
+        # Push a coordinator update so the cover re-reads its supported
+        # features — stop is only offered in three-button mode.
+        self._data.coordinator.async_set_updated_data(self._data.coordinator.data)
+
+    def _handle_coordinator_update(self) -> None:
+        """Keep the shown option in sync with the door state."""
+        self._attr_current_option = self.door.gate_mode
         self.async_write_ha_state()

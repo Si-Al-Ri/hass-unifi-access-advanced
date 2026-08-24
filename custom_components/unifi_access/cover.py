@@ -14,12 +14,13 @@ from homeassistant.components.cover import (
     CoverEntityFeature,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_point_in_time
 from homeassistant.util import dt as dt_util
 
 from . import UnifiAccessConfigEntry, UnifiAccessData
-from .const import DOOR_TYPE_GARAGE, DOOR_TYPE_GATE
+from .const import DOOR_TYPE_GARAGE, DOOR_TYPE_GATE, GATE_MODE_THREE_BUTTON
 from .entity import UnifiAccessDoorEntity, manage_door_entities
 
 PARALLEL_UPDATES = 1
@@ -46,13 +47,16 @@ async def async_setup_entry(
 class UnifiAccessCoverEntity(UnifiAccessDoorEntity, CoverEntity):
     """Unifi Access Cover Entity (garage door or gate).
 
-    A UA Hub Gate exposes a momentary unlock trigger, not distinct open/close
-    commands, so travel is inferred from a configurable open/close timer plus
-    the door position sensor (DPS). If the timer expires but the DPS has not
-    reached the expected state, the door is flagged as obstructed.
+    In the default momentary mode a UA Hub Gate exposes a single unlock
+    trigger, not distinct open/close commands, so travel is inferred from a
+    configurable open/close timer plus the door position sensor (DPS). If the
+    timer expires but the DPS has not reached the expected state, the door is
+    flagged as obstructed.
+
+    A gate wired for three-button mode accepts directional commands instead;
+    selecting that mode routes open/close through them and adds stop.
     """
 
-    _attr_supported_features = CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE
     _attr_name = None
 
     def __init__(self, data: UnifiAccessData, door_id: str) -> None:
@@ -74,6 +78,19 @@ class UnifiAccessCoverEntity(UnifiAccessDoorEntity, CoverEntity):
         if self.door.entity_type == DOOR_TYPE_GATE:
             return CoverDeviceClass.GATE
         return CoverDeviceClass.GARAGE
+
+    @property
+    def _three_button(self) -> bool:
+        """Return whether the gate is driven by directional commands."""
+        return self.door.gate_mode == GATE_MODE_THREE_BUTTON
+
+    @property
+    def supported_features(self) -> CoverEntityFeature:
+        """Return the supported features; stop needs three-button mode."""
+        features = CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE
+        if self._three_button:
+            features |= CoverEntityFeature.STOP
+        return features
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -213,6 +230,18 @@ class UnifiAccessCoverEntity(UnifiAccessDoorEntity, CoverEntity):
         self._cancel_debounce_task()
         await super().async_will_remove_from_hass()
 
+    async def _send(self, command: str) -> None:
+        """Send a gate command, keeping the momentary path unchanged."""
+        try:
+            await self._data.hub.async_unlock_door(
+                self.door.id,
+                control_cmd=command if self._three_button else None,
+            )
+        except RuntimeError as err:
+            # Only the three-button path raises RuntimeError; the momentary
+            # path keeps propagating the API client's own errors as before.
+            raise HomeAssistantError(str(err)) from err
+
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open the cover — momentary unlock trigger."""
         now = time.monotonic()
@@ -222,7 +251,7 @@ class UnifiAccessCoverEntity(UnifiAccessDoorEntity, CoverEntity):
         self._last_trigger_time = now
         self.door.obstruction_detected = False
 
-        await self._data.hub.client.unlock_door(self.door.id)
+        await self._send("open")
 
         # Always start the opening timer on an explicit command — sensor state
         # at trigger time may be mid-travel from a preceding close cycle.
@@ -250,7 +279,7 @@ class UnifiAccessCoverEntity(UnifiAccessDoorEntity, CoverEntity):
         self._last_trigger_time = now
         self.door.obstruction_detected = False
 
-        await self._data.hub.client.unlock_door(self.door.id)
+        await self._send("close")
 
         # Always start the closing timer on an explicit command — sensor state
         # at trigger time may be mid-travel from a preceding open cycle.
@@ -267,6 +296,24 @@ class UnifiAccessCoverEntity(UnifiAccessDoorEntity, CoverEntity):
             self._is_opening = False
             self._is_closing = False
             self._cancel_operation_timer()
+        self.async_write_ha_state()
+
+    async def async_stop_cover(self, **kwargs: Any) -> None:
+        """Stop the gate mid-travel (three-button mode only).
+
+        Deliberately not rate limited: stopping is a safety action and must
+        work immediately after an open or close command.
+        """
+        if not self._three_button:
+            _LOGGER.warning(
+                "Door %s cannot be stopped: the gate is in momentary mode",
+                self.door.name,
+            )
+            return
+        await self._send("stop")
+        self._cancel_operation_timer()
+        self._is_opening = False
+        self._is_closing = False
         self.async_write_ha_state()
 
     def _handle_coordinator_update(self) -> None:

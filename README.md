@@ -17,8 +17,9 @@ This is the **advanced** edition of the integration. In addition to doors, locks
 - **📸 Camera snapshots in the access log** — readers and intercoms with a camera capture the moment of the event; the picture appears right in the expanded entry, for granted **and denied** accesses as well as doorbell rings. Kept as a self-limiting ring buffer, served behind Home Assistant's authentication, nothing to configure.
 - **🔔 Trigger the doorbell from Home Assistant** — make an intercom or reader ring on demand, optionally calling a specific intercom directory entry.
 - **🚪 Garage door / gate mode (UGT)** — expose a UGT door as a `cover` (garage door or gate) instead of a lock, switchable per door.
+- **👥 User management** — create users, hand out **PIN codes**, **learn NFC cards at any reader**, assign access policies, deactivate and delete — from a card with tabs for users and guests. Off by default, because it can grant door access.
 
-Both dashboard cards are **bundled and auto-registered** (no manual Lovelace resource setup) and ship with built-in translations (`de`, `en`, `it`, `nl`, `zh-Hans`). Jump to [Access method controls](#access-method-controls-nfc-face-unlock-pin-qr-), [Guest passes](#guest-passes) and [Last Access](#last-access) for details.
+All three dashboard cards are **bundled and auto-registered** (no manual Lovelace resource setup) and ship with built-in translations (`de`, `en`, `it`, `nl`, `zh-Hans`). Jump to [Access method controls](#access-method-controls-nfc-face-unlock-pin-qr-), [Guest passes](#guest-passes), [Last Access](#last-access) and [User management](#user-management) for details.
 
 ## Core integration vs. this HACS integration
 
@@ -54,6 +55,7 @@ This HACS integration adds **time-limited guest passes** and a **"Last Access"**
 # Getting Unifi Access API Token
 - Go to http(s)://{unifi_access_console}/access/settings/system
 - Create a new token and pick all permissions (this is *IMPORTANT*). At the very least pick: Space, Device and System Log.
+- [User management](#user-management) additionally needs the User and Credential permissions. Everything else works without them.
 
 # Installation (HACS)
 - You can just add this integration to HACS by searching for Unifi Access. If you can't find it, follow the steps below.
@@ -110,6 +112,7 @@ One `Doorbell Press` entity is created per door. It updates when the integration
 - `door_name`
 - `door_id`
 - `type`
+- `guard_ids` — IDs of the intercom directory entry that was rung. **UA-Intercom only**, and only present when the controller reports one, so doors without an intercom are unaffected. Cross-reference with the UniFi Access Users API to resolve them to names.
 
 For hardware doorbells, the integration may emit `unifi_access_doorbell_stop` automatically after a short delay if no explicit stop event is received.
 
@@ -252,10 +255,16 @@ For each door (websocket mode only) a `Last Access` sensor exposes the most rece
 
 Add `custom:unifi-access-last-access-card` to a dashboard to see recent accesses across all doors — who, direction, method, reader and time — with an expandable detail view. Doorbell rings appear as their own entries.
 
+The card has a **visual editor** — add it from the dashboard's card picker and every option below is a form field, no YAML needed.
+
 ```yaml
 type: custom:unifi-access-last-access-card
-max_logs: 5          # number of entries to show (default 5)
-# entities:          # optional — restrict to specific last-access sensors
+max_logs: 5               # number of entries to show (default 5)
+# doorbell_title: with_guard  # name the recipient in the heading
+# show_guard_detail: false    # hide the "Ringing for" detail row
+# doorbell_guards:            # only rings meant for these people
+#   - <unifi user id>
+# entities:                   # optional — restrict to specific sensors
 #   - sensor.front_door_last_access
 ```
 
@@ -279,6 +288,28 @@ There is **nothing to configure**. Snapshots are kept as a ring buffer of the 25
 Images are stored as files under `.storage/`, never in state attributes, so the recorder database stays small. They are served through an authenticated endpoint — unlike `config/www/`, they are **not** reachable without a Home Assistant login.
 
 > Doors whose reader has no camera simply show no Picture row.
+
+### Who the ring was for
+
+An intercom reports which users a ring notifies. The integration resolves them to names, so the card can show **who was rung for** — and, more usefully, show **only the rings meant for one person**.
+
+That last part is what makes a personal dashboard work: a screen at the reception can list every ring, while a screen at someone's desk lists only theirs. Accesses are never filtered — they have an actor and are not meant "for" anyone.
+
+| Option | Effect |
+| --- | --- |
+| `doorbell_title: with_guard` | Heading becomes *"Someone rang for Jane Doe"* instead of *"Someone rang the doorbell"* |
+| `show_guard_detail: false` | Hides the *Ringing for* row in the expanded view — useful on a screen others can see |
+| `doorbell_guards: [<id>, …]` | Lists only rings meant for these people |
+
+In the visual editor the people are offered by name. The list is the door's actual recipients, which the controller reports over the websocket — so it needs no extra API permission, and someone deleted in UniFi Access drops out of the list on their own.
+
+> **⚠️ A recipient needs an Access admin role.** UniFi only reports a ring to the API when the person it is meant for holds an admin role in Access — the lowest one, **View Only**, is enough. Without it the controller stays silent: no event, no card entry, no name. The person can still use the app completely normally, accept the call, see the video and open the door — the ring just never reaches Home Assistant.
+>
+> This is how Ubiquiti's API behaves and nothing the integration can work around. Grant the role in the UniFi console under **Admins → *person* → Access**.
+
+> **First ring after installing:** the name is looked up *after* the ring, so a doorbell is never delayed by an API call. Until the controller has sent its first guard list, a ring can therefore still read *"Someone rang the doorbell"*; from then on the names are known and kept across restarts.
+>
+> A ring the controller cannot attribute stays visible even when a filter is set — hiding what cannot be checked would silently drop events.
 
 # Trigger the doorbell
 
@@ -314,11 +345,23 @@ A **UGT** (Unifi Gate Hub) door can be modeled as a `cover` instead of a lock. A
 
 Switching to `Garage Door` or `Gate` replaces the lock entity with:
 
-- a `cover` entity (open / close / stop),
+- a `cover` entity,
+- a `Gate control mode` select (see below),
 - `Opening Timeout` and `Closing Timeout` number helpers (used to infer travel state and expose an `obstruction_detected` attribute),
 - a `Clear Obstruction` button.
 
 The change is applied in place without reloading the whole integration.
+
+### Gate control mode
+
+How the gate is driven depends on how it is wired, and the API does not report which wiring is in use — so it is selected per door:
+
+| Mode | Behaviour |
+| --- | --- |
+| `Momentary pulse` **(default)** | Sends the single unlock trigger every gate accepts. Open and close pulse the same trigger, and travel is inferred from the timeouts above. |
+| `Three-button (open/close/stop)` | Sends the directional `open` / `close` / `stop` commands and adds a **stop** button to the cover. |
+
+Only a UA Hub Gate wired for three-button mode honours the directional commands, which is why the momentary pulse remains the default: an existing installation keeps working exactly as before until the mode is changed. If your gate is wired for three buttons, select the second mode to gain proper directional control and the ability to stop it mid-travel.
 
 # Example automations
 
@@ -365,6 +408,95 @@ mode: single
 # API Limitations
 The Unifi Access API does *NOT* support door locking at the moment. You probably already have it set to automatically lock after a small delay anyway.
 
+A doorbell ring is only reported to the API when the person it is meant for holds an admin role in Access (**View Only** suffices). Rings for anyone else never leave the controller — see [Who the ring was for](#who-the-ring-was-for).
+
+Whether an unlock mode requires two authentication steps is not exposed by the API, so that setting can only be changed in the UniFi console.
+
+# User management
+
+Create UniFi Access users, give them a PIN or an NFC card, decide which doors they may open, and deactivate or delete them again — without opening the UniFi Access app.
+
+> **⚠️ Switched off by default, and for good reason.** These actions can grant somebody access to a door. They are only registered once you enable them for the config entry under **Settings → Devices & Services → UniFi Access → Configure**. Home Assistant cannot restrict an action to admin users, so the only real boundary is *which dashboard the card sits on and who may see it*. Put it somewhere the wrong people cannot reach.
+
+The API token needs the **User** and **Credential** permissions for this; the rest of the integration does not.
+
+## The management card
+
+`custom:unifi-access-management-card` puts users and guest passes into one card with two tabs. The guests tab is the existing [guest-pass card](#bundled-lovelace-card) embedded as-is, so nothing about guest passes changes.
+
+```yaml
+type: custom:unifi-access-management-card
+tabs: [users, guests]     # which tabs, in which order — the first one opens
+default_tab: users        # optional: open a tab other than the first
+users:
+  allow_create: true
+  allow_delete: false     # deleting is opt-in
+  allow_pin: true
+  allow_nfc: true
+  show_policies: true
+guests: {}                # passed through to the guest-pass card
+```
+
+The visual editor offers the tab combinations as one setting — *Users, guests* / *Guests, users* / *Users only* / *Guests only* — so which tabs exist and in which order they sit is a single decision. Configure just one and the tab bar disappears; the card then simply is a users card or a guests card.
+
+The per-action switches decide what this particular dashboard may do: a card in the hallway can list users without being able to change anything. **Deleting is off by default** and has to be enabled deliberately.
+
+Each user carries a small icon showing what kind of account it is: **🔗 local** (`mdi:lan-connect`) for a UniFi OS account with a user name, **☁ cloud** (`mdi:cloud-outline`) for one identified by its mail address. The user name itself never leaves the controller — it is a login.
+
+## PIN codes
+
+A PIN can be **generated** or typed in yourself. Generating is the better default: the controller issues a code of exactly the length your readers expect.
+
+That length matters more than it looks. **The API validates nothing at all** — it happily accepts a four-digit PIN on a system configured for six, and that PIN then simply never works at the door. The integration therefore checks the length itself (measured from a generated code), and rejects PINs that are one repeated digit or a run like `123456`.
+
+A PIN is shown **once**, right after it is set. UniFi stores only a hash, so no card and no API call can ever display it again.
+
+## NFC cards
+
+Learning a card works the way you would expect from HA tags — except at the reader instead of the phone:
+
+1. Pick the user, press **Learn card**, choose a reader
+2. Hold the card against that reader
+3. It is assigned, and the card confirms it
+
+Any reader that reports the ability works — intercom, G2 Pro, G2 Mini, whichever. The list only offers readers that actually can.
+
+> **⚠️ The reader is out of service while it waits.** It blinks and grants nobody access until the enrollment ends. It is released automatically after a minute, by a **Cancel** button, and — should Home Assistant restart mid-enrollment — on the next start. Still: don't do this at your front door at lunchtime.
+
+If the card already belongs to someone else, the card says so **by name** and refuses. Moving a card to a new owner is possible, but only through an explicit confirmation.
+
+> **What does not work: enrolling via the phone.** The Home Assistant Companion app does not read a card's hardware UID — it reads a Home Assistant URL that it wrote to the tag itself. UniFi cards cannot be written that way, so the phone never learns a usable identifier. This is a [long-standing HA limitation](https://github.com/home-assistant/architecture/issues/489), not something the integration can work around.
+
+## Editing a user
+
+Expanding a user opens their first name, last name and mail address alongside the access-policy checkboxes. **Nothing is sent until you press Save** — and the Save button only appears once something actually changed. On a wall-mounted tablet a stray tap can otherwise alter somebody's access without anyone noticing.
+
+Collapsing the row discards unsaved changes, and a background refresh never overwrites them.
+
+## Access policies
+
+The checkboxes in a user's row show the policies assigned **directly to that user**.
+
+Policies a user inherits from a **user group** are deliberately not shown. The per-user assignment cannot remove them, so a checkbox for them would offer a change that silently does nothing. Manage those in the UniFi console.
+
+## Deleting a user
+
+Deleting is deliberately two steps: **deactivate**, then **delete**. That is the controller's own rule — it refuses to delete an active user, and only answers with a bare "Server system error" when you try. Deactivating is the reversible everyday case anyway: credentials stay, but no door opens.
+
+## Actions
+
+| Action | Purpose |
+| --- | --- |
+| `list_users` | Everything the card needs in one call — users, policies, readers, PIN length |
+| `create_user` / `update_user` / `delete_user` | Manage the user record |
+| `set_user_status` | Activate or deactivate |
+| `set_user_pin` / `remove_user_pin` | PIN codes; returns the new PIN |
+| `set_access_policies` | Which doors, and when |
+| `start_nfc_enrollment` / `cancel_nfc_enrollment` | Learn a card at a reader |
+| `remove_nfc_card` | Unassign a card |
+
+A diagnostic sensor **NFC Enrollment** follows the state (`idle`, `waiting`, `assigned`, `conflict`, `timeout`, `failed`, `cancelled`), so an automation can react — for example a push notification to your phone once a card has been learned.
+
 # Removing the integration
 1. Go to **Settings → Devices & Services → Unifi Access**
 2. Click on the three-dot menu (⋮) on the integration card
@@ -374,14 +506,7 @@ The Unifi Access API does *NOT* support door locking at the moment. You probably
 
 # Wishlist
 
-**Full user management.** Time-limited visitor credentials already exist (see [Guest passes](#guest-passes)); what is still missing is managing the regular users of your system from Home Assistant:
-
-- **Permanent PIN codes** for a user — set and remove them without opening the UniFi Access app.
-  *Note: the API never returns an existing PIN, only a hashed token, so this can only ever offer "set a new PIN", never "show the current one".*
-- **Create and delete users**, and activate or deactivate them (e.g. suspend a user's access while they are away).
-- **Enrol NFC cards** — start an enrolment session from Home Assistant, hold the card against a reader, and have the new card assigned to the user.
-- **Manage a user's access policies** — which doors they may open, and when.
-- A **combined access card** with tabs for users and guests, replacing today's guest-only card.
+Nothing outstanding right now — [open an issue](https://github.com/Si-Al-Ri/hass-unifi-access-advanced/issues) if you are missing something.
 
 # Troubleshooting
 

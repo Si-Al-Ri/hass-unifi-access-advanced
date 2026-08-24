@@ -6,8 +6,13 @@ from collections.abc import Mapping
 import logging
 from typing import Any
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
-from homeassistant.core import HomeAssistant
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import ssl as ssl_util
@@ -19,7 +24,7 @@ from unifi_access_api import (
 )
 import voluptuous as vol
 
-from .const import DOMAIN
+from .const import CONF_USER_MANAGEMENT, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -60,10 +65,48 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str,
     return {"title": "Unifi Access Doors"}
 
 
+class UnifiAccessOptionsFlow(OptionsFlow):
+    """Options for an existing Unifi Access entry.
+
+    User management lives here rather than in the setup step: it is a decision
+    about what this installation may do, not about how to reach the controller,
+    and flipping it must not mean re-entering the API token.
+    """
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show and store the options."""
+        if user_input is not None:
+            return self.async_create_entry(data=user_input)
+
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_USER_MANAGEMENT,
+                        default=self.config_entry.options.get(
+                            CONF_USER_MANAGEMENT, False
+                        ),
+                    ): bool,
+                }
+            ),
+        )
+
+
 class UnifiAccessConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Unifi Access."""
 
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(
+        config_entry: ConfigEntry,
+    ) -> UnifiAccessOptionsFlow:
+        """Return the options flow for this entry."""
+        return UnifiAccessOptionsFlow()
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None

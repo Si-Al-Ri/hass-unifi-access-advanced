@@ -106,22 +106,6 @@
       }
     },
     "select": {
-      "face_anti_spoofing": {
-        "name": "Face Anti-Spoofing",
-        "state": {
-          "no_far": "Off (long range)",
-          "no_medium": "Off (medium range)",
-          "medium_near": "Medium (short range)",
-          "high_near": "High (short range)"
-        }
-      },
-      "pin_keypad_layout": {
-        "name": "PIN Keypad Layout",
-        "state": {
-          "standard": "Standard",
-          "shuffle": "Randomized"
-        }
-      },
       "door_lock_rules": {
         "name": "Door Lock Rule",
         "state": {
@@ -141,6 +125,29 @@
           "garage": "Garage Door",
           "gate": "Gate"
         }
+      },
+      "face_anti_spoofing": {
+        "name": "Face Anti-Spoofing",
+        "state": {
+          "no_far": "Off (long range)",
+          "no_medium": "Off (medium range)",
+          "medium_near": "Medium (short range)",
+          "high_near": "High (short range)"
+        }
+      },
+      "gate_mode": {
+        "name": "Gate control mode",
+        "state": {
+          "momentary": "Momentary pulse",
+          "three_button": "Three-button (open/close/stop)"
+        }
+      },
+      "pin_keypad_layout": {
+        "name": "PIN Keypad Layout",
+        "state": {
+          "standard": "Standard",
+          "shuffle": "Randomized"
+        }
       }
     },
     "sensor": {
@@ -157,6 +164,18 @@
       },
       "last_access": {
         "name": "Last Access"
+      },
+      "nfc_enrollment": {
+        "name": "NFC Enrollment",
+        "state": {
+          "idle": "Idle",
+          "waiting": "Waiting for card",
+          "assigned": "Card assigned",
+          "conflict": "Card already assigned",
+          "timeout": "Timed out",
+          "failed": "Failed",
+          "cancelled": "Cancelled"
+        }
       }
     },
     "switch": {
@@ -290,6 +309,19 @@
         "visitor_id": {
           "name": "Visitor ID",
           "description": "ID of the guest pass to delete permanently."
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "UniFi Access options",
+        "data": {
+          "enable_user_management": "Enable user management"
+        },
+        "data_description": {
+          "enable_user_management": "Lets this integration create, change and delete UniFi Access users and their PIN and NFC credentials. Anyone who can use the dashboard card can then grant access to a door, so leave this off unless you need it."
         }
       }
     }

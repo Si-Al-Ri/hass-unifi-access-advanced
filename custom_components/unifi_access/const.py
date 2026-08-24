@@ -10,9 +10,25 @@ DOOR_TYPE_GARAGE = "garage"
 DOOR_TYPE_GATE = "gate"
 DOOR_TYPES = [DOOR_TYPE_LOCK, DOOR_TYPE_GARAGE, DOOR_TYPE_GATE]
 
+# How a UA Hub Gate door is driven. "momentary" pulses the unlock trigger, which
+# is what every gate accepts. "three_button" sends the directional open / close /
+# stop commands, which the controller only honours on a UA Hub Gate running in
+# three-button mode (API ref 7.9) — and that mode is not reported by the API, so
+# it cannot be detected and has to be selected.
+GATE_MODE_MOMENTARY = "momentary"
+GATE_MODE_THREE_BUTTON = "three_button"
+GATE_MODES = [GATE_MODE_MOMENTARY, GATE_MODE_THREE_BUTTON]
+GATE_CONTROL_COMMANDS = ("open", "close", "stop")
+
 # Persistent storage for the per-door entity-type selection.
 STORAGE_KEY = "unifi_access_entity_types"
 STORAGE_VERSION = 1
+
+# Persistent storage for the per-door gate control mode. Kept in its own store
+# and loaded before the platforms are set up, because the cover entity needs
+# the mode when it first publishes its supported features.
+GATE_STORAGE_KEY = "unifi_access_gate_modes"
+GATE_STORAGE_VERSION = 1
 
 # Persistent storage for per-reader settings the controller does not report
 # reliably. The anti-spoofing combination only takes effect while Face Unlock
@@ -20,6 +36,73 @@ STORAGE_VERSION = 1
 # placeholder, so the configured value is kept here across restarts.
 READER_STORAGE_KEY = "unifi_access_reader_settings"
 READER_STORAGE_VERSION = 1
+
+# Persistent cache of the door-guard names shown for a doorbell ring. Resolving
+# a name costs an API call, which must never delay a ring, so known names are
+# served from here and refreshed in the background.
+GUARD_STORAGE_KEY = "unifi_access_guard_names"
+GUARD_STORAGE_VERSION = 1
+
+# How long a cached guard name is trusted before it is looked up again. A
+# rename in UniFi therefore takes effect one ring later.
+GUARD_NAME_TTL = 3600.0
+
+# Persistent record of a running NFC enrollment session. A session blocks its
+# reader for normal access until it is closed, and the API offers no way to list
+# open sessions — so the id is written down before the session is used and
+# closed on the next start if a restart interrupted it.
+ENROLL_STORAGE_KEY = "unifi_access_nfc_session"
+ENROLL_STORAGE_VERSION = 1
+
+# Option that enables the user-management actions. Off by default: they can
+# grant door access, so they are only registered when explicitly switched on.
+CONF_USER_MANAGEMENT = "enable_user_management"
+
+# Managing users needs endpoints the rest of the integration never touches.
+USER_STATUS_ACTIVE = "ACTIVE"
+USER_STATUS_DEACTIVATED = "DEACTIVATED"
+USER_STATUSES = [USER_STATUS_ACTIVE, USER_STATUS_DEACTIVATED]
+
+# Capability a reader advertises when it can enroll NFC cards.
+CAPABILITY_REGISTER_CARD = "support_register_card"
+
+# NFC enrollment. The reader is unavailable for normal access for the whole
+# session, so the timeout is enforced here and never left to the frontend.
+NFC_ENROLL_TIMEOUT = 60.0
+NFC_POLL_INTERVAL = 1.0
+
+# Controller codes the enrollment path has to recognise rather than treat as a
+# plain failure (both verified against a live controller).
+NFC_POLL_EMPTY_CODE = "CODE_CREDS_NFC_READ_POLL_TOKEN_EMPTY"
+NFC_CARD_ASSIGNED_CODE = "CODE_CREDS_NFC_HAS_BIND_USER"
+
+# States of the NFC enrollment sensor.
+ENROLL_IDLE = "idle"
+ENROLL_WAITING = "waiting"
+ENROLL_ASSIGNED = "assigned"
+ENROLL_CONFLICT = "conflict"
+ENROLL_TIMEOUT = "timeout"
+ENROLL_FAILED = "failed"
+ENROLL_CANCELLED = "cancelled"
+ENROLL_STATES = [
+    ENROLL_IDLE,
+    ENROLL_WAITING,
+    ENROLL_ASSIGNED,
+    ENROLL_CONFLICT,
+    ENROLL_TIMEOUT,
+    ENROLL_FAILED,
+    ENROLL_CANCELLED,
+]
+
+# HA bus event fired whenever the enrollment state changes. Payload:
+# {"entry_id": <id>, "state": <one of ENROLL_STATES>, …}. The management card
+# subscribes to it so the progress is live without polling.
+EVENT_NFC_ENROLLMENT = f"{DOMAIN}_nfc_enrollment"
+
+# A PIN the controller accepts but nobody should be able to set. The API itself
+# validates nothing at all — not even the length — so this is enforced here.
+PIN_MIN_LENGTH = 4
+PIN_MAX_LENGTH = 8
 
 
 DOORBELL_EVENT = "doorbell_press"

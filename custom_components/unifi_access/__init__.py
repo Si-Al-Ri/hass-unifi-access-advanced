@@ -18,7 +18,16 @@ from unifi_access_api import ApiConnectionError, EmergencyStatus, UnifiAccessApi
 
 from .capture import async_remove_captures, async_setup_captures
 from .const import (
+    CONF_USER_MANAGEMENT,
     DOMAIN,
+    DOOR_TYPES,
+    ENROLL_STORAGE_KEY,
+    ENROLL_STORAGE_VERSION,
+    GATE_MODES,
+    GATE_STORAGE_KEY,
+    GATE_STORAGE_VERSION,
+    GUARD_STORAGE_KEY,
+    GUARD_STORAGE_VERSION,
     READER_STORAGE_KEY,
     READER_STORAGE_VERSION,
     STORAGE_KEY,
@@ -28,7 +37,12 @@ from .coordinator import UnifiAccessCoordinator
 from .frontend import async_register_card
 from .guest_pass import GuestPassManager
 from .hub import DoorState, UnifiAccessHub
-from .services import async_setup_services, async_unload_services
+from .services import (
+    async_setup_services,
+    async_sync_user_services,
+    async_unload_services,
+)
+from .user_manager import UserManager
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -54,27 +68,161 @@ class UnifiAccessData:
     coordinator: UnifiAccessCoordinator[dict[str, DoorState]]
     emergency_coordinator: UnifiAccessCoordinator[EmergencyStatus]
     guest_passes: GuestPassManager
+    users: UserManager
     store: Store
+    gate_store: Store
 
 
 type UnifiAccessConfigEntry = ConfigEntry[UnifiAccessData]
 
 
-async def _async_setup_reader_store(hass: HomeAssistant, hub: UnifiAccessHub) -> None:
+async def _async_setup_reader_store(
+    hass: HomeAssistant, entry_id: str, hub: UnifiAccessHub
+) -> None:
     """Restore per-reader settings and let the hub persist later changes.
 
     The anti-spoofing combination only takes effect while Face Unlock is
     enabled; with it disabled the controller reports a placeholder instead of
     the configured value, so it is kept here across restarts.
+
+    Keyed per config entry: a shared store cannot be written safely by two
+    controllers, because each one only knows its own readers. Readers are not
+    discovered yet at this point, so the pre-3.2.6 shared file is adopted whole;
+    entries belonging to another controller are simply never matched.
     """
-    store: Store = Store(hass, READER_STORAGE_VERSION, READER_STORAGE_KEY)
+    store: Store = Store(
+        hass, READER_STORAGE_VERSION, f"{READER_STORAGE_KEY}_{entry_id}"
+    )
     stored = await store.async_load()
+    if stored is None:
+        legacy = await Store(
+            hass, READER_STORAGE_VERSION, READER_STORAGE_KEY
+        ).async_load()
+        stored = legacy if isinstance(legacy, dict) else {}
+        if stored:
+            await store.async_save(stored)
     hub.restored_reader_settings = stored if isinstance(stored, dict) else {}
 
     async def _save() -> None:
         await store.async_save(hub.reader_settings_snapshot())
 
     hub.save_reader_settings = _save
+
+
+def _string_map(value: object) -> dict[str, str]:
+    """Return the string-to-string pairs of a stored mapping."""
+    if not isinstance(value, dict):
+        return {}
+    return {
+        str(key): entry
+        for key, entry in value.items()
+        if key and entry and isinstance(entry, str)
+    }
+
+
+async def _async_setup_guard_store(
+    hass: HomeAssistant, entry_id: str, hub: UnifiAccessHub
+) -> None:
+    """Restore the cached door guards and let the hub persist new ones.
+
+    A ring must not wait for a name lookup, so a ring shows what is cached and
+    the hub keeps the cache current from the guard lists the controller sends.
+    Caching them also means the first ring after a restart already has a name.
+    """
+    store: Store = Store(hass, GUARD_STORAGE_VERSION, f"{GUARD_STORAGE_KEY}_{entry_id}")
+    stored = await store.async_load()
+    if isinstance(stored, dict):
+        doors = stored.get("doors")
+        if isinstance(doors, dict):
+            hub.guard_names = _string_map(stored.get("names"))
+            hub.door_guards = {
+                str(door_id): [str(guard_id) for guard_id in guard_ids if guard_id]
+                for door_id, guard_ids in doors.items()
+                if door_id and isinstance(guard_ids, list)
+            }
+        else:
+            # Before the guard lists were cached, the file held a plain
+            # id-to-name mapping read from the user API. Those names have no
+            # list to be checked against, so they are kept as the looked-up
+            # ones and never cleaned up here.
+            hub.adopt_user_names(_string_map(stored))
+
+    # Doors that no longer exist must not keep their guards alive. Only prune
+    # once the doors are actually known, or a failed refresh would wipe them.
+    if hub.doors:
+        for door_id in [d for d in hub.door_guards if d not in hub.doors]:
+            del hub.door_guards[door_id]
+        listed = {guard_id for ids in hub.door_guards.values() for guard_id in ids}
+        for guard_id in [g for g in hub.guard_names if g not in listed]:
+            del hub.guard_names[guard_id]
+
+    async def _save() -> None:
+        await store.async_save({"names": hub.guard_names, "doors": hub.door_guards})
+
+    hub.save_guard_names = _save
+
+
+def _apply_door_setting(
+    doors: dict[str, DoorState], stored: object, attribute: str, allowed: list[str]
+) -> None:
+    """Apply a stored per-door setting, skipping unknown doors and values."""
+    if not isinstance(stored, dict):
+        return
+    for door_id, value in stored.items():
+        door = doors.get(door_id)
+        if door is not None and value in allowed:
+            setattr(door, attribute, value)
+
+
+async def _async_migrate_entity_types(
+    hass: HomeAssistant, doors: dict[str, DoorState]
+) -> dict[str, str]:
+    """Return this controller's entries from the shared pre-3.2.6 store.
+
+    Entity types used to live in one store shared by every config entry, where
+    each entry overwrote the other entries' doors on save. The store is now per
+    entry; this reads the old file once so an existing installation keeps its
+    garage/gate doors. The old file is left in place because another config
+    entry may still have to migrate from it.
+    """
+    legacy = await Store(hass, STORAGE_VERSION, STORAGE_KEY).async_load()
+    if isinstance(legacy, dict) and isinstance(legacy.get("entity_types"), dict):
+        legacy = legacy["entity_types"]  # even older nested format
+    if not isinstance(legacy, dict):
+        return {}
+    return {
+        door_id: value
+        for door_id, value in legacy.items()
+        if door_id in doors and value in DOOR_TYPES
+    }
+
+
+async def _async_restore_entity_types(
+    hass: HomeAssistant, entry_id: str, doors: dict[str, DoorState]
+) -> Store:
+    """Restore the per-door entity type and return its store."""
+    store: Store = Store(hass, STORAGE_VERSION, f"{STORAGE_KEY}_{entry_id}")
+    stored = await store.async_load()
+    if stored is None:
+        stored = await _async_migrate_entity_types(hass, doors)
+        if stored:
+            await store.async_save(stored)
+    _apply_door_setting(doors, stored, "entity_type", DOOR_TYPES)
+    return store
+
+
+async def _async_restore_gate_modes(
+    hass: HomeAssistant, entry_id: str, doors: dict[str, DoorState]
+) -> Store:
+    """Restore the per-door gate control mode and return its store.
+
+    Must run before the platforms are set up: the cover entity publishes its
+    supported features when it is added, and stop is only offered in
+    three-button mode. Doors without an entry keep the momentary default.
+    """
+    store: Store = Store(hass, GATE_STORAGE_VERSION, f"{GATE_STORAGE_KEY}_{entry_id}")
+    _apply_door_setting(doors, await store.async_load(), "gate_mode", GATE_MODES)
+    return store
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: UnifiAccessConfigEntry) -> bool:
@@ -134,7 +282,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: UnifiAccessConfigEntry) 
 
     # Must run before discovery so each reader is created with its stored
     # anti-spoofing combination already in place.
-    await _async_setup_reader_store(hass, hub)
+    await _async_setup_reader_store(hass, entry.entry_id, hub)
+    await _async_setup_guard_store(hass, entry.entry_id, hub)
 
     # Discover access readers and fetch their access-method settings
     # (non-fatal if the API calls fail). Also maps each door's hub type/id.
@@ -144,15 +293,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: UnifiAccessConfigEntry) 
     except Exception as err:
         _LOGGER.warning("Reader discovery failed: %s", err)
 
-    # Restore persisted per-door entity types (e.g. garage/gate for UGT doors).
-    store: Store = Store(hass, STORAGE_VERSION, STORAGE_KEY)
-    stored_types = await store.async_load() or {}
-    # Migrate the old format: {"entity_types": {"door_id": "value"}}.
-    if "entity_types" in stored_types:
-        stored_types = stored_types["entity_types"]
-    for door_id, door_state in coordinator.data.items():
-        if door_id in stored_types:
-            door_state.entity_type = stored_types[door_id]
+    # Restore the persisted per-door settings. Both stores are keyed per config
+    # entry, so a second controller cannot overwrite this one's doors.
+    store = await _async_restore_entity_types(hass, entry.entry_id, coordinator.data)
+    gate_store = await _async_restore_gate_modes(hass, entry.entry_id, coordinator.data)
 
     # Wire WebSocket push → coordinator updates
     hub.on_doors_updated = lambda: coordinator.async_set_updated_data(hub.doors)
@@ -167,6 +311,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: UnifiAccessConfigEntry) 
     except Exception as err:
         _LOGGER.warning("Capture image storage unavailable: %s", err)
 
+    users = UserManager(hass, hub, entry.entry_id)
+    # Releases a reader that an interrupted enrollment left blocked. Runs even
+    # when user management is switched off — the session outlives the option.
+    await users.async_load()
+
     guest_passes = GuestPassManager(hass, hub, entry.entry_id)
     await guest_passes.async_load()
     # Hook into per-door last_access events so the manager can stamp
@@ -179,10 +328,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: UnifiAccessConfigEntry) 
         coordinator=coordinator,
         emergency_coordinator=emergency_coordinator,
         guest_passes=guest_passes,
+        users=users,
         store=store,
+        gate_store=gate_store,
     )
 
     async_setup_services(hass)
+    async_sync_user_services(hass)
+    # Switching user management on or off changes which actions exist, so the
+    # entry is reloaded when the options change.
+    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
 
     # Auto-register the bundled Lovelace card (non-fatal if it fails).
     try:
@@ -194,6 +349,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: UnifiAccessConfigEntry) 
         hass, coro, "unifi_access_background_task"
     )
 
+    # Preload the user names in the background so even the first doorbell ring
+    # can name its recipient. Never awaited: a ring must not wait on the API,
+    # and setup must not wait on this.
+    hub.create_task(hub.async_prime_user_names())
+
     if not hub.use_polling:
         hub.start_websocket()
 
@@ -202,12 +362,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: UnifiAccessConfigEntry) 
     return True
 
 
+async def _async_options_updated(
+    hass: HomeAssistant, entry: UnifiAccessConfigEntry
+) -> None:
+    """Reload the entry so a changed option takes effect."""
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
+def user_management_enabled(entry: ConfigEntry) -> bool:
+    """Return whether this entry may manage users."""
+    return bool(entry.options.get(CONF_USER_MANAGEMENT, False))
+
+
 async def async_unload_entry(
     hass: HomeAssistant, entry: UnifiAccessConfigEntry
 ) -> bool:
     """Unload a config entry."""
     if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         entry.runtime_data.guest_passes.async_stop()
+        entry.runtime_data.users.async_stop()
         await entry.runtime_data.hub.async_close()
         if len(hass.config_entries.async_entries(DOMAIN)) <= 1:
             async_unload_services(hass)
@@ -215,8 +388,19 @@ async def async_unload_entry(
     return unload_ok
 
 
-async def async_remove_entry(hass: HomeAssistant, entry: UnifiAccessConfigEntry) -> None:
-    """Delete the stored capture images once the last entry is removed."""
+async def async_remove_entry(
+    hass: HomeAssistant, entry: UnifiAccessConfigEntry
+) -> None:
+    """Delete the data stored for a removed entry."""
+    for version, key in (
+        (STORAGE_VERSION, f"{STORAGE_KEY}_{entry.entry_id}"),
+        (GATE_STORAGE_VERSION, f"{GATE_STORAGE_KEY}_{entry.entry_id}"),
+        (READER_STORAGE_VERSION, f"{READER_STORAGE_KEY}_{entry.entry_id}"),
+        (GUARD_STORAGE_VERSION, f"{GUARD_STORAGE_KEY}_{entry.entry_id}"),
+        (ENROLL_STORAGE_VERSION, f"{ENROLL_STORAGE_KEY}_{entry.entry_id}"),
+    ):
+        await Store(hass, version, key).async_remove()
+    # Capture images are shared by all entries, so they only go with the last.
     if not hass.config_entries.async_entries(DOMAIN):
         await async_remove_captures(hass)
 

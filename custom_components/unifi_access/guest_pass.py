@@ -128,7 +128,7 @@ class GuestPassManager:
                 unsub()
         self._unsubs.clear()
 
-    def _on_access(self, event: str, attributes: dict[str, str]) -> None:
+    def _on_access(self, event: str, attributes: dict[str, Any]) -> None:
         """Stamp ``arrived_at`` on the matching pending pass for an access."""
         if attributes.get("kind") == "doorbell":
             return

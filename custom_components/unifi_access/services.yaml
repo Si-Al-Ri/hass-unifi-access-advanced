@@ -81,3 +81,237 @@ trigger_doorbell:
       default: false
       selector:
         boolean:
+
+list_guards:
+  name: List doorbell recipients
+  description: >-
+    Returns the people who can be selected as doorbell recipients in the
+    last-access card. These are the guards the controller reports for its
+    doors. If no guard list has arrived yet, all users are offered instead,
+    which requires an API token that may read users.
+
+list_users:
+  name: List users
+  description: >-
+    Returns all UniFi Access users with their status, credentials and access
+    policies, plus the assignable policies, the readers that can learn an NFC
+    card, and the PIN length this system uses. Requires user management to be
+    enabled for the config entry.
+
+create_user:
+  name: Create user
+  description: Creates a new UniFi Access user.
+  fields:
+    first_name:
+      required: true
+      example: Jane
+      selector:
+        text:
+    last_name:
+      required: true
+      example: Doe
+      selector:
+        text:
+    email:
+      required: false
+      selector:
+        text:
+    employee_number:
+      required: false
+      selector:
+        text:
+    access_policy_ids:
+      required: false
+      description: Access policies to grant right away.
+      selector:
+        text:
+          multiple: true
+    entry_id:
+      required: false
+      description: Only needed when several controllers manage users.
+      selector:
+        config_entry:
+          integration: unifi_access
+
+update_user:
+  name: Update user
+  description: Changes the details of an existing user.
+  fields:
+    user_id:
+      required: true
+      selector:
+        text:
+    first_name:
+      required: false
+      selector:
+        text:
+    last_name:
+      required: false
+      selector:
+        text:
+    email:
+      required: false
+      selector:
+        text:
+    employee_number:
+      required: false
+      selector:
+        text:
+    entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: unifi_access
+
+set_user_status:
+  name: Activate or deactivate user
+  description: >-
+    Switches a user between active and deactivated. A deactivated user keeps
+    their credentials but cannot open any door — and only a deactivated user
+    can be deleted.
+  fields:
+    user_id:
+      required: true
+      selector:
+        text:
+    active:
+      required: true
+      selector:
+        boolean:
+    entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: unifi_access
+
+delete_user:
+  name: Delete user
+  description: >-
+    Permanently deletes a user. The user must be deactivated first — this is
+    the controller's own rule and is checked before anything is sent.
+  fields:
+    user_id:
+      required: true
+      selector:
+        text:
+    entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: unifi_access
+
+set_user_pin:
+  name: Set user PIN
+  description: >-
+    Assigns a PIN code to a user, replacing any previous one. Without a PIN the
+    controller generates one, which is both safer and guaranteed to have the
+    length the readers expect. Returns the PIN in plain text — the only moment
+    it can be read, since the user record stores only a hash.
+  fields:
+    user_id:
+      required: true
+      selector:
+        text:
+    pin:
+      required: false
+      description: Leave empty to have a secure PIN generated.
+      selector:
+        text:
+    entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: unifi_access
+
+remove_user_pin:
+  name: Remove user PIN
+  description: Removes a user's PIN code.
+  fields:
+    user_id:
+      required: true
+      selector:
+        text:
+    entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: unifi_access
+
+set_access_policies:
+  name: Set access policies
+  description: >-
+    Replaces the access policies of a user. An empty list removes every policy,
+    which leaves the user without access to any door.
+  fields:
+    user_id:
+      required: true
+      selector:
+        text:
+    access_policy_ids:
+      required: true
+      selector:
+        text:
+          multiple: true
+    entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: unifi_access
+
+start_nfc_enrollment:
+  name: Learn NFC card
+  description: >-
+    Arms a reader so the next card held to it is assigned to a user. The reader
+    grants no normal access while this runs and is released automatically after
+    a minute. A card that already belongs to somebody else is refused unless
+    "force" is set.
+  fields:
+    user_id:
+      required: true
+      selector:
+        text:
+    device_id:
+      required: true
+      description: UniFi device id of the reader that should learn the card.
+      selector:
+        text:
+    force:
+      required: false
+      default: false
+      description: Take the card away from its current owner.
+      selector:
+        boolean:
+    entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: unifi_access
+
+cancel_nfc_enrollment:
+  name: Cancel NFC enrollment
+  description: Stops a running enrollment and releases the reader immediately.
+  fields:
+    entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: unifi_access
+
+remove_nfc_card:
+  name: Remove NFC card
+  description: Unassigns an NFC card from a user.
+  fields:
+    user_id:
+      required: true
+      selector:
+        text:
+    token:
+      required: true
+      description: Card token, as returned by the list_users action.
+      selector:
+        text:
+    entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: unifi_access
