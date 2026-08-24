@@ -167,3 +167,24 @@ cython_debug/
 
 # Local unredacted screenshot originals
 screenshots/.orig/
+
+# Social media assets (local only)
+social-media/
+
+# Local working material that is not part of the released integration. These
+# stay out of the repository on purpose: the API reference is Ubiquiti's
+# document, the snapshots are full copies of earlier releases, and the rest is
+# workbench material with controller details in it.
+CLAUDE.md
+.claude/
+PROJECT_CONTEXT.md
+api_reference.pdf
+api_reference.txt
+Versionen/
+restore_*/
+tests/
+compare-users.py
+watch-access-ws.py
+# Belongs with the test suite: it points at tests/ and carries a version of its
+# own that has nothing to do with the one in manifest.json.
+pyproject.toml

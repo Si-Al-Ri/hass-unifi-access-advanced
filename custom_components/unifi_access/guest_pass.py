@@ -18,10 +18,9 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
-from .const import DOMAIN, EVENT_GUEST_ARRIVED
+from .const import EVENT_GUEST_ARRIVED, GUEST_STORAGE_KEY, GUEST_STORAGE_VERSION
 from .hub import DoorState, UnifiAccessHub
 
-_STORE_VERSION = 1
 CREDENTIAL_TYPES = ("pin", "qr")
 
 # UniFi visitor status enum → card status key.
@@ -83,7 +82,7 @@ class GuestPassManager:
         self._hass = hass
         self._hub = hub
         self._store: Store[dict[str, Any]] = Store(
-            hass, _STORE_VERSION, f"{DOMAIN}_guest_passes_{entry_id}"
+            hass, GUEST_STORAGE_VERSION, f"{GUEST_STORAGE_KEY}_{entry_id}"
         )
         self._passes: dict[str, dict[str, Any]] = {}
         # Listener-unsubscribe handles for the per-door last_access hooks.

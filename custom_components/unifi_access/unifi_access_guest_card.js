@@ -807,7 +807,9 @@ class UnifiAccessGuestCard extends HTMLElement {
     const head = document.createElement("div");
     head.className = "phead";
     head.innerHTML = `
-      <div class="av" style="background:${this._color(p.name)}">${this._initials(p.name)}</div>
+      <div class="av" style="background:${this._color(p.name)}">${this._esc(
+        this._initials(p.name),
+      )}</div>
       <div class="pinfo">
         <b>${this._esc(p.name || "—")}</b>
         <span>${this._esc(p.door_name || "")} · ${creds} · ${tail}</span>

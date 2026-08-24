@@ -9,8 +9,8 @@
  * it, so that card stays the single source of truth for guest passes.
  *
  * Edits to a user are collected in a draft and only sent when Save is pressed;
- * the button appears once something differs. A stray tap on a wall tablet must
- * not silently change who may open a door.
+ * the button appears once something differs. A stray tap must not silently
+ * change who may open a door.
  *
  * Everything on the user tab needs user management enabled for the config
  * entry (Settings → Devices & Services → UniFi Access → Configure). Whoever
@@ -1090,8 +1090,8 @@ class UnifiAccessManagementCard extends HTMLElement {
       add(this._t("btn_delete"), "danger", () => this._deleteUser(user, active));
     }
 
-    // Last, and only once something was actually changed: on a wall tablet a
-    // stray tap must not already have altered anybody's access.
+    // Last, and only once something was actually changed: a stray tap must not
+    // already have altered anybody's access.
     const save = add(this._t("btn_save"), "primary", () => this._saveUser(user));
     save.classList.add("hidden");
     marks.push(() => save.classList.toggle("hidden", !this._isDirty(user)));
@@ -1427,8 +1427,8 @@ if (!customElements.get("unifi-access-management-card")) {
 
 /*
  * Visual editor. The tab selection decides which panes exist at all, and the
- * per-action switches decide what this particular dashboard may do — a card in
- * the hallway can show users without being able to change anything.
+ * per-action switches decide what this particular dashboard may do — one card
+ * can show users while being unable to change anything.
  */
 class UnifiAccessManagementCardEditor extends HTMLElement {
   constructor() {

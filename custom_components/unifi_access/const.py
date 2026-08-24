@@ -47,6 +47,13 @@ GUARD_STORAGE_VERSION = 1
 # rename in UniFi therefore takes effect one ring later.
 GUARD_NAME_TTL = 3600.0
 
+# Persistent registry of the guest passes created through Home Assistant. It is
+# the only place a pass can be mapped back to its doors, because the controller
+# replaces the door list with an internal group. It also holds the plaintext PIN
+# for the life of the pass, so the store is deleted when the entry is removed.
+GUEST_STORAGE_KEY = f"{DOMAIN}_guest_passes"
+GUEST_STORAGE_VERSION = 1
+
 # Persistent record of a running NFC enrollment session. A session blocks its
 # reader for normal access until it is closed, and the API offers no way to list
 # open sessions — so the id is written down before the session is used and
@@ -72,7 +79,8 @@ NFC_ENROLL_TIMEOUT = 60.0
 NFC_POLL_INTERVAL = 1.0
 
 # Controller codes the enrollment path has to recognise rather than treat as a
-# plain failure (both verified against a live controller).
+# plain failure: an empty poll means "no card presented yet", and the bind code
+# means the card already belongs to another user.
 NFC_POLL_EMPTY_CODE = "CODE_CREDS_NFC_READ_POLL_TOKEN_EMPTY"
 NFC_CARD_ASSIGNED_CODE = "CODE_CREDS_NFC_HAS_BIND_USER"
 
@@ -99,13 +107,43 @@ ENROLL_STATES = [
 # subscribes to it so the progress is live without polling.
 EVENT_NFC_ENROLLMENT = f"{DOMAIN}_nfc_enrollment"
 
+# Per-door popup configuration, keyed by door id inside the entry options.
+# Everything here is per door: a site can hold several door hubs, and both the
+# events worth showing and the door release offered belong to one door alone.
+CONF_POPUPS = "popups"
+POPUP_ON_DOORBELL = "on_doorbell"
+POPUP_ON_DENIED = "on_denied"
+POPUP_ON_GRANTED = "on_granted"
+POPUP_GUARDS = "guards"
+POPUP_USERS = "users"
+POPUP_ENTITIES = "entities"
+POPUP_TIMEOUT = "timeout"
+# Optional live camera shown instead of the captured snapshot.
+POPUP_CAMERA = "camera"
+
+POPUP_TIMEOUT_DEFAULT = 30
+POPUP_TIMEOUT_MIN = 5
+POPUP_TIMEOUT_MAX = 300
+# Upper bound on the action buttons a popup offers, enforced by the options
+# flow and mirrored by MAX_BUTTONS in unifi_access_popup.js.
+POPUP_MAX_ENTITIES = 4
+
+# The three kinds of event a popup can be raised for.
+POPUP_KIND_DOORBELL = "doorbell"
+POPUP_KIND_GRANTED = "granted"
+POPUP_KIND_DENIED = "denied"
+
+# HA bus event the frontend module listens on. Payload: entry_id, door_id,
+# door_name, kind, actor, method, reader, result, guard, capture_id, users,
+# entities, timeout.
+EVENT_POPUP = f"{DOMAIN}_popup"
+
 # A PIN the controller accepts but nobody should be able to set. The API itself
 # validates nothing at all — not even the length — so this is enforced here.
 PIN_MIN_LENGTH = 4
 PIN_MAX_LENGTH = 8
 
 
-DOORBELL_EVENT = "doorbell_press"
 DOORBELL_START_EVENT = "unifi_access_doorbell_start"
 DOORBELL_STOP_EVENT = "unifi_access_doorbell_stop"
 ACCESS_ENTRY_EVENT = "unifi_access_entry"

@@ -82,6 +82,9 @@
             }
           }
         }
+      },
+      "popup_event": {
+        "name": "Popup"
       }
     },
     "image": {
@@ -317,13 +320,53 @@
     "step": {
       "init": {
         "title": "UniFi Access-opties",
+        "menu_options": {
+          "general": "Algemeen",
+          "popup": "Pop-up bij deurgebeurtenissen"
+        }
+      },
+      "general": {
+        "title": "Algemeen",
         "data": {
           "enable_user_management": "Gebruikersbeheer inschakelen"
         },
         "data_description": {
           "enable_user_management": "Laat de integratie UniFi Access-gebruikers en hun pincode- en NFC-gegevens aanmaken, wijzigen en verwijderen. Wie de dashboardkaart kan bedienen, kan daarmee toegang tot een deur verlenen — laat dit uit als je het niet nodig hebt."
         }
+      },
+      "popup": {
+        "title": "Pop-up bij deurgebeurtenissen",
+        "description": "Kies de deur waarvan je de pop-up wilt instellen. Elke instelling geldt alleen voor die deur.",
+        "data": {
+          "door": "Deur"
+        }
+      },
+      "popup_door": {
+        "title": "Pop-up · {door}",
+        "description": "Er wordt niets getoond zolang geen van de drie gebeurtenissen aanstaat. De pop-up verschijnt op de pagina waar je bent en kan een slapend scherm niet wekken.",
+        "data": {
+          "on_doorbell": "Bij aanbellen",
+          "on_denied": "Bij geweigerde toegang",
+          "on_granted": "Bij verleende toegang",
+          "guards": "Alleen voor deze ontvangers",
+          "users": "Alleen tonen aan deze Home Assistant-gebruikers",
+          "camera": "Livecamera in plaats van de momentopname",
+          "entities": "Knoppen in de pop-up",
+          "timeout": "Automatisch sluiten na"
+        },
+        "data_description": {
+          "guards": "Geldt alleen voor bellen. Leeg betekent elke bel aan deze deur.",
+          "users": "Leeg betekent iedereen. Zo toont een tablet alleen wat bij zijn ruimte hoort.",
+          "entities": "Maximaal vier, bijvoorbeeld de deuropener van deze deur.",
+          "camera": "Laat leeg om de door de lezer gemaakte foto te tonen. Met een camera loopt een livebeeld — WebRTC waar de camera dat ondersteunt, anders HLS."
+        }
       }
+    },
+    "error": {
+      "too_many_entities": "Er passen hoogstens vier knoppen in de pop-up."
+    },
+    "abort": {
+      "no_doors": "Nog geen deuren gevonden. Wacht tot de integratie ze heeft geladen."
     }
   }
 }

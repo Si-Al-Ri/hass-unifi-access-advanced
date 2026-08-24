@@ -17,6 +17,7 @@ from homeassistant.util import ssl as ssl_util
 from unifi_access_api import ApiConnectionError, EmergencyStatus, UnifiAccessApiClient
 
 from .capture import async_remove_captures, async_setup_captures
+from .config_flow import OPTIONS_FLOW_RELOADS
 from .const import (
     CONF_USER_MANAGEMENT,
     DOMAIN,
@@ -28,12 +29,15 @@ from .const import (
     GATE_STORAGE_VERSION,
     GUARD_STORAGE_KEY,
     GUARD_STORAGE_VERSION,
+    GUEST_STORAGE_KEY,
+    GUEST_STORAGE_VERSION,
     READER_STORAGE_KEY,
     READER_STORAGE_VERSION,
     STORAGE_KEY,
     STORAGE_VERSION,
 )
 from .coordinator import UnifiAccessCoordinator
+from .doorbell_popup import PopupNotifier, popups_from_options
 from .frontend import async_register_card
 from .guest_pass import GuestPassManager
 from .hub import DoorState, UnifiAccessHub
@@ -69,6 +73,7 @@ class UnifiAccessData:
     emergency_coordinator: UnifiAccessCoordinator[EmergencyStatus]
     guest_passes: GuestPassManager
     users: UserManager
+    popups: PopupNotifier
     store: Store
     gate_store: Store
 
@@ -225,6 +230,33 @@ async def _async_restore_gate_modes(
     return store
 
 
+def _setup_popups(
+    hass: HomeAssistant, entry: UnifiAccessConfigEntry, hub: UnifiAccessHub
+) -> PopupNotifier:
+    """Raise popup events for the doors that ask for one.
+
+    Hooked into the same per-door ``last_access`` events the guest manager
+    listens to, so a ring, a granted and a denied access all arrive on one path.
+    """
+    popups = PopupNotifier(
+        hass, entry.entry_id, popups_from_options(dict(entry.options))
+    )
+    popups.async_start(hub.doors.values())
+    return popups
+
+
+def _watch_options(entry: UnifiAccessConfigEntry) -> None:
+    """Make changed options take effect on cores that need help with it.
+
+    Switching user management on or off changes which actions exist, and a
+    popup needs its carrier entity, so the entry has to be reloaded. Newer
+    cores do that from the options flow itself; adding a listener on top would
+    reload twice and race, which Home Assistant rejects from 2026.12.
+    """
+    if not OPTIONS_FLOW_RELOADS:
+        entry.async_on_unload(entry.add_update_listener(_async_options_updated))
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: UnifiAccessConfigEntry) -> bool:
     """Set up Unifi Access from a config entry."""
     session = async_get_clientsession(hass, verify_ssl=entry.data["verify_ssl"])
@@ -316,6 +348,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: UnifiAccessConfigEntry) 
     # when user management is switched off — the session outlives the option.
     await users.async_load()
 
+    popups = _setup_popups(hass, entry, hub)
+
     guest_passes = GuestPassManager(hass, hub, entry.entry_id)
     await guest_passes.async_load()
     # Hook into per-door last_access events so the manager can stamp
@@ -329,15 +363,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: UnifiAccessConfigEntry) 
         emergency_coordinator=emergency_coordinator,
         guest_passes=guest_passes,
         users=users,
+        popups=popups,
         store=store,
         gate_store=gate_store,
     )
 
     async_setup_services(hass)
     async_sync_user_services(hass)
-    # Switching user management on or off changes which actions exist, so the
-    # entry is reloaded when the options change.
-    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
+    _watch_options(entry)
 
     # Auto-register the bundled Lovelace card (non-fatal if it fails).
     try:
@@ -381,6 +414,7 @@ async def async_unload_entry(
     if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         entry.runtime_data.guest_passes.async_stop()
         entry.runtime_data.users.async_stop()
+        entry.runtime_data.popups.async_stop()
         await entry.runtime_data.hub.async_close()
         if len(hass.config_entries.async_entries(DOMAIN)) <= 1:
             async_unload_services(hass)
@@ -398,6 +432,9 @@ async def async_remove_entry(
         (READER_STORAGE_VERSION, f"{READER_STORAGE_KEY}_{entry.entry_id}"),
         (GUARD_STORAGE_VERSION, f"{GUARD_STORAGE_KEY}_{entry.entry_id}"),
         (ENROLL_STORAGE_VERSION, f"{ENROLL_STORAGE_KEY}_{entry.entry_id}"),
+        # Holds the guest names and their plaintext PINs, so it must not
+        # outlive the entry it belongs to.
+        (GUEST_STORAGE_VERSION, f"{GUEST_STORAGE_KEY}_{entry.entry_id}"),
     ):
         await Store(hass, version, key).async_remove()
     # Capture images are shared by all entries, so they only go with the last.
@@ -411,7 +448,14 @@ async def async_remove_config_entry_device(
     device_entry: dr.DeviceEntry,
 ) -> bool:
     """Allow removal of devices that are no longer present."""
-    hub = config_entry.runtime_data.hub
+    # Home Assistant drops ``runtime_data`` when an entry is unloaded but keeps
+    # offering device removal, so this is reachable while the controller is
+    # unreachable. Which doors exist is unknown then, and answering "the device
+    # is gone" would delete the history of a door that is merely offline.
+    data = getattr(config_entry, "runtime_data", None)
+    if data is None:
+        return False
+    hub = data.hub
     return not any(
         identifier
         for identifier in device_entry.identifiers

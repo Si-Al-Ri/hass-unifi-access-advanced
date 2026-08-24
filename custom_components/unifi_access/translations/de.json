@@ -82,6 +82,9 @@
             }
           }
         }
+      },
+      "popup_event": {
+        "name": "Popup"
       }
     },
     "image": {
@@ -317,13 +320,53 @@
     "step": {
       "init": {
         "title": "UniFi Access — Optionen",
+        "menu_options": {
+          "general": "Allgemein",
+          "popup": "Popup bei Tür-Ereignissen"
+        }
+      },
+      "general": {
+        "title": "Allgemein",
         "data": {
           "enable_user_management": "Benutzerverwaltung aktivieren"
         },
         "data_description": {
           "enable_user_management": "Erlaubt der Integration, UniFi-Access-Benutzer sowie deren PIN- und NFC-Zugangsdaten anzulegen, zu ändern und zu löschen. Wer die Dashboard-Karte bedienen kann, kann damit Zutritt zu einer Tür gewähren — lass die Option also aus, solange du sie nicht brauchst."
         }
+      },
+      "popup": {
+        "title": "Popup bei Tür-Ereignissen",
+        "description": "Wähle die Tür, deren Popup du einstellen möchtest. Alle Einstellungen gelten nur für diese Tür.",
+        "data": {
+          "door": "Tür"
+        }
+      },
+      "popup_door": {
+        "title": "Popup · {door}",
+        "description": "Es wird nichts angezeigt, solange keines der drei Ereignisse eingeschaltet ist. Das Popup erscheint auf der Seite, auf der man gerade ist — einen schlafenden Bildschirm kann es nicht wecken.",
+        "data": {
+          "on_doorbell": "Beim Klingeln",
+          "on_denied": "Bei abgewiesenem Zutritt",
+          "on_granted": "Bei gewährtem Zutritt",
+          "guards": "Nur für diese Empfänger",
+          "users": "Nur diesen Home-Assistant-Benutzern zeigen",
+          "camera": "Live-Kamera statt Schnappschuss",
+          "entities": "Schaltflächen im Popup",
+          "timeout": "Automatisch schließen nach"
+        },
+        "data_description": {
+          "guards": "Gilt nur fürs Klingeln. Leer bedeutet jedes Klingeln an dieser Tür.",
+          "users": "Leer bedeutet allen. So zeigt ein Tablet nur, was zu seinem Raum gehört.",
+          "entities": "Bis zu vier, zum Beispiel der Türöffner dieser Tür.",
+          "camera": "Leer lassen, um das vom Leser aufgenommene Bild zu zeigen. Mit einer Kamera läuft ein Live-Bild — WebRTC, wo die Kamera es unterstützt, sonst HLS."
+        }
       }
+    },
+    "error": {
+      "too_many_entities": "In das Popup passen höchstens vier Schaltflächen."
+    },
+    "abort": {
+      "no_doors": "Noch keine Türen gefunden. Warte, bis die Integration sie geladen hat."
     }
   }
 }

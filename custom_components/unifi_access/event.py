@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.components.event import EventDeviceClass, EventEntity
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -15,7 +16,11 @@ from .const import (
     ACCESS_GENERIC_EVENT,
     DOORBELL_START_EVENT,
     DOORBELL_STOP_EVENT,
+    POPUP_KIND_DENIED,
+    POPUP_KIND_DOORBELL,
+    POPUP_KIND_GRANTED,
 )
+from .doorbell_popup import PopupNotifier
 from .entity import UnifiAccessDoorDeviceMixin
 from .hub import DoorState
 
@@ -40,13 +45,26 @@ async def async_setup_entry(
     """Add event entity for passed config entry."""
     data = config_entry.runtime_data
 
-    if not data.hub.use_polling:
-        doors = data.coordinator.data.values()
-        async_add_entities(
-            entity
-            for door in doors
-            for entity in (AccessEventEntity(door), DoorbellPressedEventEntity(door))
-        )
+    # Every entity on this platform is fed by websocket messages. Polling mode
+    # never produces one, so none of them are created there.
+    if data.hub.use_polling:
+        return
+
+    doors = data.coordinator.data.values()
+    async_add_entities(
+        entity
+        for door in doors
+        for entity in (AccessEventEntity(door), DoorbellPressedEventEntity(door))
+    )
+
+    # One carrier per door that actually wants a popup. It exists so the
+    # frontend can learn about a popup through a state change, which every user
+    # may subscribe to — subscribing to a custom bus event needs administrator
+    # rights.
+    configured = set(data.popups.configured_doors())
+    async_add_entities(
+        PopupEventEntity(door, data.popups) for door in doors if door.id in configured
+    )
 
 
 class _UnifiAccessEventEntity(UnifiAccessDoorDeviceMixin, EventEntity):
@@ -120,4 +138,45 @@ class DoorbellPressedEventEntity(_UnifiAccessEventEntity):
             self._trigger_event(RING_EVENT, event_attributes)
             self.async_write_ha_state()
         self._trigger_event(event_type, event_attributes)
+        self.async_write_ha_state()
+
+
+class PopupEventEntity(UnifiAccessDoorDeviceMixin, EventEntity):
+    """Carries a door popup to the frontend.
+
+    Home Assistant only lets an administrator subscribe to a custom bus event
+    (`SUBSCRIBE_ALLOWLIST` in the websocket API), so a browser signed in as a
+    restricted user never receives one. A state change is readable by every
+    user, so the popup travels as one.
+
+    The event types listed here have to cover every value ``event_kind()`` can
+    return: ``_trigger_event`` rejects anything else.
+    """
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_translation_key = "popup_event"
+    _attr_event_types = [  # noqa: RUF012
+        POPUP_KIND_DOORBELL,
+        POPUP_KIND_GRANTED,
+        POPUP_KIND_DENIED,
+    ]
+
+    def __init__(self, door: DoorState, popups: PopupNotifier) -> None:
+        """Initialize the popup carrier for one door."""
+        self.door = door
+        self._popups = popups
+        self._attr_unique_id = f"{door.id}_popup"
+
+    async def async_added_to_hass(self) -> None:
+        """Start carrying this door's popups."""
+        await super().async_added_to_hass()
+        self.async_on_remove(self._popups.add_listener(self.door.id, self._publish))
+
+    def _publish(self, payload: dict[str, Any]) -> None:
+        """Publish one popup as a state change."""
+        # Marked so the frontend can recognise the carrier without being told
+        # which entity ids to watch for.
+        self._trigger_event(payload["kind"], {**payload, "unifi_access_popup": True})
         self.async_write_ha_state()

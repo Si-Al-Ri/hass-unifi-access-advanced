@@ -10,7 +10,6 @@ from homeassistant.core import HomeAssistant
 from . import UnifiAccessConfigEntry
 
 REDACT_CONFIG = {"api_token"}
-REDACT_DOOR = {"full_name"}
 
 
 async def async_get_config_entry_diagnostics(

@@ -52,6 +52,12 @@ Face unlock, NFC, PIN, QR, mobile, hand wave — per reader, from an automation 
 
 → [Access method controls in detail](#access-method-controls)
 
+### A popup wherever you are
+
+When it rings, a popup with the camera picture and a door-release button appears on **whichever page you are on** — not only on the one dashboard that holds a card. Configurable per door, per event kind, and per person.
+
+→ [Popup in detail](#popup-on-door-events)
+
 ### And also
 
 - **🔔 Ring the doorbell from Home Assistant** — announce a delivery, call a specific room
@@ -344,6 +350,47 @@ Requires UniFi Access **3.3.10 or later** and websocket mode. Changes made in th
 > **Anti-spoofing while Face Unlock is off:** the level only takes effect when Face Unlock is enabled, and the controller reports a placeholder value while it is disabled. The integration remembers the configured level instead, so switching Face Unlock off overnight and on again keeps your security setting — across restarts too.
 
 ---
+
+## Popup on door events
+
+A popup that appears **wherever you happen to be** in Home Assistant — not only on the dashboard that happens to hold a card. It shows the camera snapshot, who rang or who came in, and up to four buttons of your choosing, for instance the door release.
+
+This is the piece that normally takes a Fully Kiosk installation and a pile of automations loading dashboard URLs. Here it is a checkbox.
+
+### Configured per door
+
+**Settings → Devices & Services → UniFi Access → Configure → Popup on door events → *pick a door***
+
+Everything belongs to one door, and deliberately so: on a site with several door hubs, a ring at one entrance has no business popping up on a tablet that belongs to another.
+
+| Setting | |
+| --- | --- |
+| On a doorbell ring / denied access / granted access | Three independent switches |
+| Only for these recipients | Rings only. Empty means every ring at this door. |
+| Only show to these Home Assistant users | Empty means everyone. This is how a tablet shows only what belongs to its room. |
+| Live camera instead of the snapshot | Optional. Empty means the picture the reader captured. |
+| Buttons in the popup | Up to four entities — a lock is *opened* where the hardware allows it, otherwise unlocked |
+| Close automatically after | 5 to 300 seconds |
+
+The recipient filter applies to rings alone. A granted or denied access has an *actor*, not somebody it was meant for, so filtering it by person would be meaningless.
+
+### Three things worth knowing
+
+> **It cannot wake a sleeping screen.** The popup lives in the Home Assistant frontend: if the tablet's display is off or the app is closed, nothing happens. Keep your Fully Kiosk screen-wake automation — what goes away is juggling dashboard URLs. For a locked phone, a push notification remains the right tool.
+
+> **It works for restricted users too.** Home Assistant only lets an *administrator* subscribe to a custom event, so the popup travels as a state change of a per-door `Popup` event entity instead. That matters: a wall tablet is usually signed in as a restricted user, and a bus event would never reach it.
+
+> **It reads an undocumented part of the frontend** to reach Home Assistant's own state — every popup of this kind does. It is written defensively: if a future Home Assistant version changes that structure, the module does nothing at all rather than breaking your dashboard.
+
+The snapshot travels a different path than the access record and can land a moment later, so the popup opens immediately and fills the picture in when it arrives. At a doorbell, a second matters more than a complete picture.
+
+### Live video instead of the snapshot
+
+Point the popup at a camera entity and it shows a **live stream** rather than the captured still. It uses Home Assistant's own player, so it picks **WebRTC** where the camera supports it and falls back to HLS otherwise — the same behaviour you get from a picture card.
+
+Snapshot and stream start together. The snapshot fills the gap while the stream is still negotiating, and the live picture takes over the moment it actually has a frame; if it never gets one, the snapshot simply stays. When there is neither, the popup says so instead of showing an empty frame.
+
+The stream is torn down the moment the popup closes, on every device that saw it.
 
 ## Trigger the doorbell
 

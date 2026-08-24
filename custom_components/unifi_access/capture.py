@@ -87,7 +87,11 @@ class CaptureStore:
             return
 
         ids = self._index.setdefault(match["door"], [])
-        ids.append(capture_id)
+        # An event's picture can be written twice: the small still first, then
+        # the larger preview once the controller publishes a new one. The id
+        # keeps its place in the ring rather than counting twice.
+        if capture_id not in ids:
+            ids.append(capture_id)
         expired = ids[:-CAPTURES_PER_DOOR]
         del ids[:-CAPTURES_PER_DOOR]
 

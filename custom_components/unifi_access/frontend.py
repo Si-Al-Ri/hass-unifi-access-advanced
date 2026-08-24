@@ -27,6 +27,13 @@ _CARD_FILENAMES = (
     "unifi_access_last_access_card.js",
     "unifi_access_management_card.js",
 )
+
+# Not a card: the popup has to survive switching dashboards, so it is loaded
+# into the Home Assistant app itself rather than registered as a Lovelace
+# resource, which only loads while a dashboard is open.
+_GLOBAL_FILENAMES = ("unifi_access_popup.js",)
+
+_ALL_FILENAMES = (*_CARD_FILENAMES, *_GLOBAL_FILENAMES)
 _REGISTERED_KEY = f"{DOMAIN}_card_registered"
 
 
@@ -43,18 +50,22 @@ async def async_register_card(hass: HomeAssistant) -> None:
                 hass.config.path(f"custom_components/{DOMAIN}/{filename}"),
                 False,
             )
-            for filename in _CARD_FILENAMES
+            for filename in _ALL_FILENAMES
         ]
     )
 
     integration = await async_get_integration(hass, DOMAIN)
-    for filename in _CARD_FILENAMES:
+    for filename in _ALL_FILENAMES:
         # Cache-bust the resource URL on the file content hash and the
         # integration version, so the URL changes when the file content does.
         path = Path(hass.config.path(f"custom_components/{DOMAIN}/{filename}"))
         token = await hass.async_add_executor_job(_safe_content_token, path)
         url = f"/{DOMAIN}/{filename}?v={integration.version}.{token}"
-        await _async_register_resource(hass, url)
+        if filename in _GLOBAL_FILENAMES:
+            # Loaded on every page of the frontend, not just on dashboards.
+            frontend.add_extra_js_url(hass, url)
+        else:
+            await _async_register_resource(hass, url)
 
 
 def _safe_content_token(path: Path) -> str:

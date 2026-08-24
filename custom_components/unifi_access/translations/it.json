@@ -82,6 +82,9 @@
             }
           }
         }
+      },
+      "popup_event": {
+        "name": "Popup"
       }
     },
     "image": {
@@ -317,13 +320,53 @@
     "step": {
       "init": {
         "title": "Opzioni UniFi Access",
+        "menu_options": {
+          "general": "Generale",
+          "popup": "Popup per eventi porta"
+        }
+      },
+      "general": {
+        "title": "Generale",
         "data": {
           "enable_user_management": "Abilita la gestione utenti"
         },
         "data_description": {
           "enable_user_management": "Consente all'integrazione di creare, modificare ed eliminare utenti UniFi Access e le loro credenziali PIN e NFC. Chi può usare la scheda della dashboard può quindi concedere l'accesso a una porta: lascia l'opzione disattivata se non ti serve."
         }
+      },
+      "popup": {
+        "title": "Popup per eventi porta",
+        "description": "Scegli la porta di cui configurare il popup. Ogni impostazione vale solo per quella porta.",
+        "data": {
+          "door": "Porta"
+        }
+      },
+      "popup_door": {
+        "title": "Popup · {door}",
+        "description": "Non viene mostrato nulla finché non è attivo almeno uno dei tre eventi. Il popup compare sulla pagina in cui ci si trova e non può risvegliare uno schermo spento.",
+        "data": {
+          "on_doorbell": "Quando suonano",
+          "on_denied": "Su accesso negato",
+          "on_granted": "Su accesso consentito",
+          "guards": "Solo per questi destinatari",
+          "users": "Mostrare solo a questi utenti Home Assistant",
+          "camera": "Telecamera live invece dell'istantanea",
+          "entities": "Pulsanti nel popup",
+          "timeout": "Chiudi automaticamente dopo"
+        },
+        "data_description": {
+          "guards": "Vale solo per gli squilli. Vuoto significa ogni squillo a questa porta.",
+          "users": "Vuoto significa a tutti. Così un tablet mostra solo ciò che riguarda la sua stanza.",
+          "entities": "Fino a quattro, per esempio l'apriporta di questa porta.",
+          "camera": "Lascia vuoto per mostrare l'immagine ripresa dal lettore. Con una telecamera viene mostrato il flusso live — WebRTC dove supportato, altrimenti HLS."
+        }
       }
+    },
+    "error": {
+      "too_many_entities": "Nel popup entrano al massimo quattro pulsanti."
+    },
+    "abort": {
+      "no_doors": "Nessuna porta trovata. Attendi che l'integrazione le carichi."
     }
   }
 }

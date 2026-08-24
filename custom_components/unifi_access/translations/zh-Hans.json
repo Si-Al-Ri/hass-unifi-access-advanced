@@ -82,6 +82,9 @@
             }
           }
         }
+      },
+      "popup_event": {
+        "name": "弹窗"
       }
     },
     "image": {
@@ -317,13 +320,53 @@
     "step": {
       "init": {
         "title": "UniFi Access 选项",
+        "menu_options": {
+          "general": "常规",
+          "popup": "门事件弹窗"
+        }
+      },
+      "general": {
+        "title": "常规",
         "data": {
           "enable_user_management": "启用用户管理"
         },
         "data_description": {
           "enable_user_management": "允许此集成创建、修改和删除 UniFi Access 用户及其 PIN 码和 NFC 凭据。能使用仪表板卡片的人即可授予门禁权限，如非必要请保持关闭。"
         }
+      },
+      "popup": {
+        "title": "门事件弹窗",
+        "description": "选择要配置弹窗的门。所有设置仅对该门生效。",
+        "data": {
+          "door": "门"
+        }
+      },
+      "popup_door": {
+        "title": "弹窗 · {door}",
+        "description": "三种事件全部关闭时不会显示任何内容。弹窗会出现在当前所在的页面上，无法唤醒已息屏的设备。",
+        "data": {
+          "on_doorbell": "有人按门铃时",
+          "on_denied": "通行被拒绝时",
+          "on_granted": "通行被允许时",
+          "guards": "仅针对这些接收人",
+          "users": "仅向这些 Home Assistant 用户显示",
+          "camera": "使用实时摄像头代替抓拍",
+          "entities": "弹窗中的按钮",
+          "timeout": "自动关闭延时"
+        },
+        "data_description": {
+          "guards": "仅对门铃有效。留空表示此门的每次门铃。",
+          "users": "留空表示所有人。这样平板只显示与其房间相关的内容。",
+          "entities": "最多四个，例如此门的开门按钮。",
+          "camera": "留空则显示读卡器抓拍的图片。选择摄像头则显示实时画面 —— 摄像头支持时使用 WebRTC，否则使用 HLS。"
+        }
       }
+    },
+    "error": {
+      "too_many_entities": "弹窗最多容纳四个按钮。"
+    },
+    "abort": {
+      "no_doors": "尚未找到门。请等待集成加载完成。"
     }
   }
 }

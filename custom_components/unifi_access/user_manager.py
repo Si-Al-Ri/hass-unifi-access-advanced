@@ -52,10 +52,10 @@ _POLICY_FETCH_LIMIT = 8
 def validate_pin(pin: str, expected_length: int | None = None) -> None:
     """Raise ValueError unless ``pin`` is a PIN worth handing out.
 
-    The controller validates nothing at all — it accepted 4, 6 and 8 digits
-    alike — and a PIN whose length does not match the reader's configuration is
-    simply never accepted at the door. ``expected_length`` therefore comes from
-    a PIN the controller generated itself, which follows that configuration.
+    The controller accepts any length the API is given, while a PIN whose
+    length does not match the reader's configuration is simply never accepted
+    at the door. ``expected_length`` therefore comes from a PIN the controller
+    generated itself, which follows that configuration.
     """
     if not pin or not pin.isdigit():
         raise ValueError("A PIN must consist of digits only")

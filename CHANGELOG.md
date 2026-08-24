@@ -7,13 +7,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **Popup on door events.** A popup that appears wherever you are in Home
+  Assistant — not only on the dashboard that holds a card. It shows the camera
+  snapshot, who rang or who came in, and up to four buttons of your choosing,
+  for instance the door release. Configured **per door** under
+  **Settings → Devices & Services → UniFi Access → Configure → Popup**, with
+  independent switches for a ring, a denied access and a granted access, an
+  optional recipient filter for rings, and an optional list of Home Assistant
+  users it should be shown to — which is how a tablet only shows what belongs
+  to its room. It cannot wake a sleeping screen; for that a push notification
+  is still the right tool.
+- **A live camera can replace the snapshot in the popup.** Pick a camera entity
+  per door and the popup shows a live stream instead of the captured still,
+  using Home Assistant's own player — WebRTC where the camera supports it, HLS
+  otherwise. The snapshot stands in until the stream has its first frame, and
+  stays if the stream never starts. The stream is torn down when the popup
+  closes.
 
 ---
 
 # Fork releases
 
 Releases of this fork ([Si-Al-Ri/hass-unifi-access-advanced](https://github.com/Si-Al-Ri/hass-unifi-access-advanced)).
+
+## [3.3.1] - 2026-08-25
+
+### Changed
+- **Telling a granted access from a refused one no longer relies on a plain
+  substring match.** A result such as `ACCESS_DENIED` or `TOKEN_INVALID` was read
+  as an entry, because the word "access" appears in both outcomes. Refusal is now
+  matched explicitly and wins, and anything neither expression recognises counts
+  as a refusal.
+- **The API token is entered and shown as a password.** It was a plain text field
+  in setup, re-authentication and reconfiguration — and the reconfiguration form
+  pre-filled it with the stored token in readable form.
+
+### Fixed
+- **An access never goes without a picture any more.** The picture shown for an
+  access used to come from the door thumbnail alone. That thumbnail only travels
+  with a location update, and those follow a change of door state — a refused
+  entry changes nothing, so it regularly ended up with no picture at all. It also
+  only refreshes about once a minute, so what an event did get was often the
+  previous one's picture.
+  An access additionally references a recording of its own, and its still is now
+  fetched from there. The door thumbnail stays the first choice, because it shows
+  the whole frame; the still fills in whenever the thumbnail has nothing newer to
+  offer, and is replaced as soon as a genuinely newer thumbnail arrives. A
+  doorbell ring carries no such reference and keeps using the thumbnail alone.
+- **The API token no longer blocks Home Assistant's event loop** while a config
+  entry is set up or reconfigured. Without an SSL context of its own the client
+  built one, which reads the certificate store from disk.
+- **A config entry update listener is no longer combined with reloading methods
+  in the config flow.** Home Assistant deprecated that combination in 2026.6 —
+  it can reload the integration twice and race — and rejects it from 2026.12.
+  The options flow now reloads the entry itself.
+- **Removing the integration now deletes the guest-pass registry too.** That file
+  holds the guests' names and their PIN codes in plain text, and it was the one
+  per-entry store left behind, staying in `.storage` indefinitely.
+- **Removing a door device no longer fails while the integration is unloaded.**
+  Home Assistant keeps offering device removal after an entry is unloaded, and the
+  check for "does this door still exist" ran into missing runtime data. It now
+  declines instead, so a door that is merely offline cannot lose its history.
 
 ## [3.3.0] - 2026-08-24
 

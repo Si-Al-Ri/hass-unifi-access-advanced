@@ -10,6 +10,7 @@ import asyncio
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+import hashlib
 import logging
 import ssl
 import time
@@ -241,6 +242,43 @@ _CAPTURE_WINDOW = 15.0
 # often reaches the integration after its own snapshot.
 _CAPTURE_BACKFILL_WINDOW = 10.0
 
+# Resolves an event's recording resource to the paths of its clip and its
+# still (API ref 9.4). The still is then served among the static resources.
+_LOG_RESOURCE_PATH = "/api/v1/developer/system/logs/resource/"
+
+# First bytes of the image formats a console serves. A path that does not exist
+# can be answered with a login page under a 200, which must never end up stored
+# as a snapshot.
+_IMAGE_MAGIC = (b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n", b"GIF8", b"RIFF")
+
+
+def _is_image(data: bytes) -> bool:
+    """Return whether a payload really is an image."""
+    return any(data.startswith(magic) for magic in _IMAGE_MAGIC)
+
+
+def _event_resource_id(metadata: Any) -> str:
+    """Return the id of the recording made for this access, or "".
+
+    An access references the recording the camera made for it. Reading the
+    still from there ties the picture to the event itself, rather than to the
+    door preview, which only travels with a location update and therefore
+    misses every event that changes no door state — a refused entry above all,
+    and the preview only refreshes about once a minute anyway.
+
+    Both lists are read defensively: a controller that reports neither leaves
+    the preview association in charge, exactly as before.
+    """
+    for source in ("camera_capture", "reader_capture"):
+        for entry in getattr(metadata, source, None) or []:
+            resource_id = str(getattr(entry, "id", "") or "")
+            if resource_id:
+                _LOGGER.debug(
+                    "Event recording referenced by %s: %s", source, resource_id
+                )
+                return resource_id
+    return ""
+
 
 @dataclass
 class ReaderState:
@@ -382,13 +420,20 @@ class UnifiAccessHub:
         # does not report reliably.
         self.save_reader_settings: Callable[[], Coroutine[Any, Any, None]] | None = None
 
-        # Capture images: door id → (capture id, monotonic ts) awaiting the
-        # thumbnail that the controller publishes shortly after the event.
-        self._pending_capture: dict[str, tuple[str, float]] = {}
+        # Capture images: door id → (capture id, monotonic ts, only a preview
+        # that differs) awaiting the preview the controller publishes shortly
+        # after the event. An access already holds its own still, so a preview
+        # only replaces it when it is genuinely a different picture.
+        self._pending_capture: dict[str, tuple[str, float, bool]] = {}
 
         # Reverse direction: door id → (image, monotonic ts) of the most recent
-        # thumbnail that no event had claimed yet.
+        # preview that no event had claimed yet.
         self._recent_thumbnail: dict[str, tuple[bytes, float]] = {}
+
+        # Door id → digest of the preview last stored as an event's picture.
+        # The preview only refreshes about once a minute, so without this an
+        # event would keep being given the previous event's picture.
+        self._preview_used: dict[str, bytes] = {}
 
         # Set by __init__.py — shared store holding the capture images.
         self.captures: CaptureStore | None = None
@@ -1196,7 +1241,7 @@ class UnifiAccessHub:
         """Return the readers that can enroll an NFC card.
 
         Filtered on the reported capability rather than on model names, so
-        hardware nobody here has tried still works.
+        hardware this integration does not know by name still works.
         """
         return [
             {"id": reader.device_id, "name": reader.name}
@@ -1773,6 +1818,7 @@ class UnifiAccessHub:
         reader: str,
         kind: str = "",
         guard_ids: list[str] | None = None,
+        resource_id: str = "",
     ) -> None:
         """Fire the additive "last_access" event for a door, deduplicated.
 
@@ -1780,6 +1826,9 @@ class UnifiAccessHub:
         ``"doorbell"`` for a doorbell ring). It is part of the dedup signature
         so a doorbell at a given door doesn't collide with an unknown-actor
         access at the same door within the dedup window.
+
+        ``resource_id`` references the recording the camera made for this
+        event, where the controller reports one.
         """
         if self._is_duplicate_access(
             self._last_access_dedup, state.id, (actor, direction, result, kind)
@@ -1796,7 +1845,7 @@ class UnifiAccessHub:
                 "result": result,
                 "reader": reader,
                 "kind": kind,
-                "capture_id": await self._capture_for_event(state.id),
+                "capture_id": await self._capture_for_event(state.id, resource_id),
                 # Joined for the sensor history, which stores plain strings:
                 # the names are shown, the ids let a card filter by recipient.
                 "guard": self.guard_display_name(guard_ids or []),
@@ -1804,28 +1853,140 @@ class UnifiAccessHub:
             },
         )
 
-    async def _capture_for_event(self, door_id: str) -> str:
+    async def _capture_for_event(self, door_id: str, resource_id: str = "") -> str:
         """Return the capture id identifying an event's snapshot image.
 
-        The controller publishes the snapshot and the access record on
-        independent paths, so either may arrive first. A snapshot that landed
-        moments ago is stored right away; otherwise the id is held open for the
-        snapshot still to come. Returns an empty string when no capture store
-        is configured, in which case no image is recorded.
+        The door preview is the better picture where one is to be had: it shows
+        the whole frame, while the still an access carries is a small square.
+        The preview only refreshes about once a minute though, so it is used
+        only while it differs from the one an event was last given — and an
+        access falls back to its own still, which is always available.
+
+        Returns an empty string when no capture store is configured, in which
+        case no image is recorded.
         """
         if self.captures is None:
             return ""
 
         capture_id = self.captures.new_id(door_id)
-        recent = self._recent_thumbnail.pop(door_id, None)
-        if recent is not None and time.monotonic() - recent[1] <= (
-            _CAPTURE_BACKFILL_WINDOW
-        ):
-            _LOGGER.debug("Claiming preceding snapshot for door %s", door_id)
-            await self.captures.async_save(capture_id, recent[0])
-        else:
-            self._pending_capture[door_id] = (capture_id, time.monotonic())
+        if not resource_id or self.create_task is None:
+            await self._associate_preview(door_id, capture_id)
+            return capture_id
+
+        # A preview that arrived moments ago and has not been handed out yet is
+        # the better picture, so it wins over the event's own still.
+        if await self._claim_preview(door_id, capture_id, only_if_new=True):
+            return capture_id
+
+        # Otherwise the still, right away so nothing has to wait for it — and
+        # the id stays open for a preview still to come.
+        self._pending_capture[door_id] = (capture_id, time.monotonic(), True)
+        self.create_task(
+            self._async_store_event_capture(door_id, capture_id, resource_id)
+        )
         return capture_id
+
+    async def _async_store_event_capture(
+        self, door_id: str, capture_id: str, resource_id: str
+    ) -> None:
+        """Store the picture the controller recorded for one event.
+
+        A reference that yields nothing hands the event back to the preview
+        association, so this can only add images, never remove any.
+        """
+        if self.captures is None:
+            return
+        image = await self._async_event_snapshot(resource_id)
+        if image:
+            await self.captures.async_save(capture_id, image)
+            return
+        # Only this event's own reservation may be withdrawn: by now a later
+        # event at the same door may hold it, and withdrawing that one would
+        # hand its preview to the wrong picture.
+        pending = self._pending_capture.get(door_id)
+        if pending is not None and pending[0] == capture_id:
+            del self._pending_capture[door_id]
+            await self._associate_preview(door_id, capture_id)
+
+    async def _store_preview(self, door_id: str, capture_id: str, image: bytes) -> None:
+        """Store a preview as an event's picture and remember which one it was."""
+        if self.captures is None:
+            return
+        self._preview_used[door_id] = hashlib.sha256(image).digest()
+        await self.captures.async_save(capture_id, image)
+
+    def _preview_is_new(self, door_id: str, image: bytes) -> bool:
+        """Return whether this preview differs from the one last handed out."""
+        return self._preview_used.get(door_id) != hashlib.sha256(image).digest()
+
+    async def _claim_preview(
+        self, door_id: str, capture_id: str, *, only_if_new: bool
+    ) -> bool:
+        """Give an event the preview that is already waiting, if there is one."""
+        recent = self._recent_thumbnail.get(door_id)
+        if recent is None or time.monotonic() - recent[1] > _CAPTURE_BACKFILL_WINDOW:
+            return False
+        if only_if_new and not self._preview_is_new(door_id, recent[0]):
+            return False
+        self._recent_thumbnail.pop(door_id, None)
+        _LOGGER.debug("Claiming preceding snapshot for door %s", door_id)
+        await self._store_preview(door_id, capture_id, recent[0])
+        return True
+
+    async def _async_event_snapshot(self, resource_id: str) -> bytes:
+        """Fetch the still of an event's recording, or no bytes when none exists.
+
+        Two steps, as the API splits them: the recording resource resolves to
+        the path of its still (API ref 9.4), and that path is served among the
+        static resources (9.5). Every failure answers with empty bytes — the
+        caller falls back to the door preview, and a snapshot is never worth
+        raising for.
+
+        The path arrives with a size in its query, which the console ignores:
+        it answers 270 by 270 whatever is asked for. The path is therefore used
+        exactly as reported — rewriting the size only costs a request.
+        """
+        try:
+            answer = await self._developer_api(
+                "GET", f"{_LOG_RESOURCE_PATH}{resource_id}"
+            )
+        except RuntimeError as err:
+            _LOGGER.debug("Event recording %s unresolved: %s", resource_id, err)
+            return b""
+
+        path = str((answer.get("data") or {}).get("video_record_thumbnail") or "")
+        if not path:
+            _LOGGER.debug("Event recording %s holds no still", resource_id)
+            return b""
+
+        image = await self._async_fetch_still(path)
+        if image:
+            _LOGGER.debug("Fetched the event's own snapshot from %s", path)
+        return image
+
+    async def _async_fetch_still(self, path: str) -> bytes:
+        """Fetch one still, or no bytes when it cannot be had."""
+        try:
+            image = await self.client.get_thumbnail(path)
+        except (ApiError, TimeoutError, ValueError) as err:
+            _LOGGER.debug("Event snapshot %s failed: %s", path, err)
+            return b""
+        if not _is_image(image):
+            _LOGGER.debug("Event snapshot %s is not an image", path)
+            return b""
+        return image
+
+    async def _associate_preview(self, door_id: str, capture_id: str) -> None:
+        """Tie an event to the door preview, whichever of the two arrives first.
+
+        The controller publishes the preview and the access record on
+        independent paths. A preview that landed moments ago is stored right
+        away; otherwise the id is held open for the one still to come.
+        """
+        if self.captures is None:
+            return
+        if not await self._claim_preview(door_id, capture_id, only_if_new=False):
+            self._pending_capture[door_id] = (capture_id, time.monotonic(), False)
 
     async def _update_thumbnail(
         self, state: DoorState, url: str, last_update: int | None
@@ -1860,11 +2021,17 @@ class UnifiAccessHub:
 
         now = time.monotonic()
         self._forget_stale_thumbnails(now)
-        pending = self._pending_capture.pop(state.id, None)
+        pending = self._pending_capture.get(state.id)
         if pending is not None and now - pending[1] <= _CAPTURE_WINDOW:
-            await self.captures.async_save(pending[0], image)
-        else:
-            self._recent_thumbnail[state.id] = (image, now)
+            capture_id, _, only_if_new = pending
+            # An access already has its own still under that id. Replacing it
+            # with the very preview a previous event was given would trade a
+            # correct small picture for a wrong large one.
+            if not only_if_new or self._preview_is_new(state.id, image):
+                self._pending_capture.pop(state.id, None)
+                await self._store_preview(state.id, capture_id, image)
+                return True
+        self._recent_thumbnail[state.id] = (image, now)
         return True
 
     def _forget_stale_thumbnails(self, now: float) -> None:
@@ -2104,6 +2271,7 @@ class UnifiAccessHub:
             direction=direction if direction in ("entry", "exit") else "",
             result=update.data.result,
             reader=reader_name,
+            resource_id=_event_resource_id(update.data.metadata),
         )
 
     async def _handle_v2_location_update(self, msg: WebsocketMessage) -> None:

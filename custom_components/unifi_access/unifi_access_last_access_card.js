@@ -20,7 +20,7 @@
  *   doorbell_guards:          # optional — only rings meant for these users
  *     - <unifi user id>
  *   entities:                 # optional — restrict to specific sensors
- *     - sensor.haustuer_letzter_zutritt
+ *     - sensor.front_door_last_access
  */
 
 // ---- translations ------------------------------------------------------
@@ -300,6 +300,20 @@ const SIGN_RENEW = 300;
 const SENSOR_NAME_RE =
   /\s*(letzter zutritt|last access|ultimo accesso|laatste toegang|最近门禁)$/i;
 
+// Telling a refusal from an entry. The controller has no single word for
+// either: the documented values are "Access Granted" and "BLOCKED" (API ref
+// 9.2), and firmware versions vary in wording. Refusal is matched first and
+// explicitly, because the words that mean it are distinctive, while "access"
+// appears in both outcomes. Anything neither expression recognises counts as a
+// refusal.
+//
+// These two expressions are shared verbatim with _DENIED_PATTERN and
+// _GRANTED_PATTERN in doorbell_popup.py, so the card and the door-event popup
+// can never disagree about the same event; a test compares the two sources.
+const DENIED_RE =
+  /block|den(?:y|ied)|reject|refus|fail|invalid|expire|abgewiesen|verweigert|abgelehnt/i;
+const GRANTED_RE = /^(?:access|ok)$|grant|allow|success|erfolg|gew(?:ä|ae)hrt/i;
+
 class UnifiAccessLastAccessCard extends HTMLElement {
   constructor() {
     super();
@@ -506,8 +520,8 @@ class UnifiAccessLastAccessCard extends HTMLElement {
 
   // Merge every sensor's events into one list, newest first. Uses the
   // sensor's `events` history when available; otherwise falls back to the
-  // single most-recent access carried in the flat state attributes (e.g. a
-  // sensor restored from an older integration version).
+  // single most-recent access carried in the top-level state attributes (e.g.
+  // a sensor restored from an older integration version).
   _events() {
     const states = this._states();
     const out = [];
@@ -924,7 +938,9 @@ class UnifiAccessLastAccessCard extends HTMLElement {
   }
 
   _granted(result) {
-    return /access|grant|erfolg|ok|allow/i.test(String(result));
+    const text = String(result || "").trim();
+    if (DENIED_RE.test(text)) return false;
+    return GRANTED_RE.test(text);
   }
 
   _stripName(fn) {

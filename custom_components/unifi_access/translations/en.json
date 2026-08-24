@@ -82,6 +82,9 @@
             }
           }
         }
+      },
+      "popup_event": {
+        "name": "Popup"
       }
     },
     "image": {
@@ -317,13 +320,53 @@
     "step": {
       "init": {
         "title": "UniFi Access options",
+        "menu_options": {
+          "general": "General",
+          "popup": "Popup on door events"
+        }
+      },
+      "general": {
+        "title": "General",
         "data": {
           "enable_user_management": "Enable user management"
         },
         "data_description": {
           "enable_user_management": "Lets this integration create, change and delete UniFi Access users and their PIN and NFC credentials. Anyone who can use the dashboard card can then grant access to a door, so leave this off unless you need it."
         }
+      },
+      "popup": {
+        "title": "Popup on door events",
+        "description": "Pick the door whose popup you want to configure. Every setting applies to that door alone.",
+        "data": {
+          "door": "Door"
+        }
+      },
+      "popup_door": {
+        "title": "Popup · {door}",
+        "description": "Nothing is shown until at least one of the three events is switched on. The popup appears on whichever page the viewer is on — it cannot wake a sleeping screen.",
+        "data": {
+          "on_doorbell": "On a doorbell ring",
+          "on_denied": "On a denied access",
+          "on_granted": "On a granted access",
+          "guards": "Only for these recipients",
+          "users": "Only show to these Home Assistant users",
+          "camera": "Live camera instead of the snapshot",
+          "entities": "Buttons in the popup",
+          "timeout": "Close automatically after"
+        },
+        "data_description": {
+          "guards": "Applies to rings only. Empty means every ring at this door.",
+          "users": "Empty means everyone. This is how a tablet only shows what belongs to its room.",
+          "entities": "Up to four, for example the door release of this door.",
+          "camera": "Leave empty to show the picture the reader captured. A camera shows a live stream — WebRTC where the camera supports it, otherwise HLS."
+        }
       }
+    },
+    "error": {
+      "too_many_entities": "At most four buttons fit in the popup."
+    },
+    "abort": {
+      "no_doors": "No doors found yet. Wait until the integration has loaded them."
     }
   }
 }
