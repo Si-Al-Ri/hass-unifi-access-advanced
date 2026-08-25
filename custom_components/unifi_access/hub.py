@@ -442,11 +442,19 @@ class UnifiAccessHub:
 
         # Reverse direction: door id → (image, monotonic ts) of the most recent
         # preview that no event had claimed yet.
-        self._recent_thumbnail: dict[str, tuple[bytes, float]] = {}
+        self._recent_thumbnail: dict[str, tuple[bytes, float, int | None]] = {}
 
-        # Door id → digest of the preview last stored as an event's picture.
-        # The preview only refreshes about once a minute, so without this an
-        # event would keep being given the previous event's picture.
+        # Door id → the stamp the controller put on the preview last stored as
+        # an event's picture. The preview only refreshes about once a minute, so
+        # without this an event would keep being given the previous event's
+        # picture. The stamp is what tells the two apart: the same picture is
+        # served in more than one resolution, carrying the same stamp and
+        # different bytes, so comparing the image data alone lets the re-encoded
+        # copy through.
+        self._preview_stamp: dict[str, int] = {}
+
+        # The same, as a digest of the image data. Used where a message carries
+        # no stamp.
         self._preview_used: dict[str, bytes] = {}
 
         # Door id → the capture id that preview was stored under. A still that
@@ -1939,10 +1947,16 @@ class UnifiAccessHub:
             await self._associate_preview(door_id, capture_id)
             return capture_id
 
-        # An event that has its own recording never takes a preview that
-        # arrived before it: such a preview was published earlier and shows the
-        # moment before the event. Only a preview published afterwards, and only
-        # while it differs from the one last handed out, may replace the still.
+        # The door preview is the picture this integration has always used: it
+        # shows the whole frame, at the camera's own resolution. A preview that
+        # arrived moments before the event counts as much as one arriving after
+        # it — the controller publishes the preview and the access record on
+        # independent paths, and either may come first.
+        if await self._claim_preview(door_id, capture_id, only_if_new=True):
+            return capture_id
+
+        # Only where no preview is to be had does the event's own still fill
+        # in. It is a small square crop and stays the fallback.
         self._pending_capture[door_id] = (capture_id, time.monotonic(), True)
         self.create_task(
             self._async_store_event_capture(door_id, capture_id, resource_id)
@@ -2006,10 +2020,14 @@ class UnifiAccessHub:
                 await asyncio.sleep(_SNAPSHOT_RETRY_INTERVAL)
         return b""
 
-    async def _store_preview(self, door_id: str, capture_id: str, image: bytes) -> None:
+    async def _store_preview(
+        self, door_id: str, capture_id: str, image: bytes, last_update: int | None
+    ) -> None:
         """Store a preview as an event's picture and remember which one it was."""
         if self.captures is None:
             return
+        if last_update is not None:
+            self._preview_stamp[door_id] = last_update
         self._preview_used[door_id] = hashlib.sha256(image).digest()
         self._preview_capture[door_id] = capture_id
         await self.captures.async_save(capture_id, image)
@@ -2020,8 +2038,18 @@ class UnifiAccessHub:
             len(image),
         )
 
-    def _preview_is_new(self, door_id: str, image: bytes) -> bool:
-        """Return whether this preview differs from the one last handed out."""
+    def _preview_is_new(
+        self, door_id: str, image: bytes, last_update: int | None
+    ) -> bool:
+        """Return whether this preview differs from the one last handed out.
+
+        The controller stamps each preview with the moment it was taken, and
+        serves that one picture in more than one resolution. Two messages can
+        therefore carry different bytes and mean the same picture, which is why
+        the stamp decides wherever there is one.
+        """
+        if last_update is not None:
+            return self._preview_stamp.get(door_id) != last_update
         return self._preview_used.get(door_id) != hashlib.sha256(image).digest()
 
     async def _claim_preview(
@@ -2031,11 +2059,12 @@ class UnifiAccessHub:
         recent = self._recent_thumbnail.get(door_id)
         if recent is None or time.monotonic() - recent[1] > _CAPTURE_BACKFILL_WINDOW:
             return False
-        if only_if_new and not self._preview_is_new(door_id, recent[0]):
+        image, _, last_update = recent
+        if only_if_new and not self._preview_is_new(door_id, image, last_update):
             return False
         self._recent_thumbnail.pop(door_id, None)
         _LOGGER.debug("Claiming preceding snapshot for door %s", door_id)
-        await self._store_preview(door_id, capture_id, recent[0])
+        await self._store_preview(door_id, capture_id, image, last_update)
         return True
 
     async def _async_event_snapshot(self, resource_id: str) -> bytes:
@@ -2142,16 +2171,16 @@ class UnifiAccessHub:
             # An access already has its own still under that id. Replacing it
             # with the very preview a previous event was given would trade a
             # correct small picture for a wrong large one.
-            if not only_if_new or self._preview_is_new(state.id, image):
+            if not only_if_new or self._preview_is_new(state.id, image, last_update):
                 self._pending_capture.pop(state.id, None)
-                await self._store_preview(state.id, capture_id, image)
+                await self._store_preview(state.id, capture_id, image, last_update)
                 return True
             _LOGGER.debug(
                 "Preview unchanged; capture %s keeps its own still on door %s",
                 capture_id,
                 state.id,
             )
-        self._recent_thumbnail[state.id] = (image, now)
+        self._recent_thumbnail[state.id] = (image, now, last_update)
         return True
 
     def _forget_stale_thumbnails(self, now: float) -> None:
@@ -2163,7 +2192,7 @@ class UnifiAccessHub:
         """
         for door_id in [
             door_id
-            for door_id, (_, seen) in self._recent_thumbnail.items()
+            for door_id, (_, seen, _stamp) in self._recent_thumbnail.items()
             if now - seen > _CAPTURE_BACKFILL_WINDOW
         ]:
             del self._recent_thumbnail[door_id]
