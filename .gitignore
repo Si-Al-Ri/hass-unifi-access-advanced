@@ -177,7 +177,9 @@ social-media/
 # workbench material with controller details in it.
 CLAUDE.md
 .claude/
+HANDOVER.md
 PROJECT_CONTEXT.md
+intern/
 api_reference.pdf
 api_reference.txt
 Versionen/
@@ -185,6 +187,16 @@ restore_*/
 tests/
 compare-users.py
 watch-access-ws.py
+# Markdown is workbench material unless it is part of the released integration.
+# Excluded by default and re-included by name, so a new working document cannot
+# reach the repository by being added along with everything else.
+*.md
+!README.md
+!CHANGELOG.md
+!LICENSE.md
+!.github/ISSUE_TEMPLATE/bug_report.md
+!.github/ISSUE_TEMPLATE/feature_request.md
+
 # Belongs with the test suite: it points at tests/ and carries a version of its
 # own that has nothing to do with the one in manifest.json.
 pyproject.toml
