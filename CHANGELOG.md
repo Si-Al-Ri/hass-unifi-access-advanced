@@ -31,6 +31,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Releases of this fork ([Si-Al-Ri/hass-unifi-access-advanced](https://github.com/Si-Al-Ri/hass-unifi-access-advanced)).
 
+## [3.3.2] - 2026-08-25
+
+### Fixed
+- **The picture of an access could show the previous one.** When two events
+  followed each other within about a minute, the second entry in the access log
+  sometimes showed the moment of the first. Every entry now shows its own
+  picture.
+
 ## [3.3.1] - 2026-08-25
 
 ### Changed

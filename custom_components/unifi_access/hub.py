@@ -228,6 +228,10 @@ _HUB_CAPABILITIES = frozenset({"is_hub", "identity_is_hub"})
 # very large installation cannot stall the call.
 _MAX_USER_PAGES = 20
 
+# The same bound for the visitor list, which the guest card reads on every
+# refresh.
+_MAX_VISITOR_PAGES = 20
+
 # Time window (seconds) for collapsing the same physical access arriving via
 # both insights.add and logs.add.
 _ACCESS_DEDUP_WINDOW = 3.0
@@ -245,6 +249,16 @@ _CAPTURE_BACKFILL_WINDOW = 10.0
 # Resolves an event's recording resource to the paths of its clip and its
 # still (API ref 9.4). The still is then served among the static resources.
 _LOG_RESOURCE_PATH = "/api/v1/developer/system/logs/resource/"
+
+# The recording an access references does not exist yet when the event arrives:
+# the resource answers 404 for roughly the first half second, and the first
+# result it does return is already the final one. The still is therefore fetched
+# after a pause, and retried while the resource is still missing. The pause is
+# kept short because the card fetches an event's picture once, when the entry is
+# expanded, and drops the row when there is nothing yet.
+_SNAPSHOT_DELAY = 1.0
+_SNAPSHOT_RETRIES = 6
+_SNAPSHOT_RETRY_INTERVAL = 0.5
 
 # First bytes of the image formats a console serves. A path that does not exist
 # can be answered with a login page under a 200, which must never end up stored
@@ -434,6 +448,10 @@ class UnifiAccessHub:
         # The preview only refreshes about once a minute, so without this an
         # event would keep being given the previous event's picture.
         self._preview_used: dict[str, bytes] = {}
+
+        # Door id → the capture id that preview was stored under. A still that
+        # finishes afterwards must not trade the whole frame for a small square.
+        self._preview_capture: dict[str, str] = {}
 
         # Set by __init__.py — shared store holding the capture images.
         self.captures: CaptureStore | None = None
@@ -1306,25 +1324,42 @@ class UnifiAccessHub:
             json_body={"pin_code": pin},
         )
 
+    async def async_remove_visitor_pin(self, visitor_id: str) -> None:
+        """Remove a visitor's PIN code (API ref 4.10).
+
+        The controller rejects assigning a PIN while one is already set, so a
+        replacement has to remove the old one first.
+        """
+        await self._developer_api(
+            "DELETE", f"/api/v1/developer/visitors/{visitor_id}/pin_codes"
+        )
+
     async def async_assign_visitor_qr(self, visitor_id: str) -> None:
         """Assign a QR code to a visitor (UniFi Access 3.3.10+)."""
         await self._developer_api(
             "PUT", f"/api/v1/developer/visitors/{visitor_id}/qr_codes"
         )
 
+    async def async_update_visitor(self, visitor_id: str, fields: dict) -> dict:
+        """Update a visitor; only the given fields are sent (API ref 4.5).
+
+        A field the request omits keeps its current value, which is what allows
+        the doors of an existing visitor to be replaced without touching the
+        rest of the record.
+        """
+        data = await self._developer_api(
+            "PUT", f"/api/v1/developer/visitors/{visitor_id}", json_body=fields
+        )
+        return data.get("data") or {}
+
     async def async_update_visitor_window(
         self, visitor_id: str, start_time: int, end_time: int
     ) -> dict:
         """Update a visitor's validity window (reactivate / extend)."""
-        data = await self._developer_api(
-            "PUT",
-            f"/api/v1/developer/visitors/{visitor_id}",
-            json_body={
-                "start_time": int(start_time),
-                "end_time": int(end_time),
-            },
+        return await self.async_update_visitor(
+            visitor_id,
+            {"start_time": int(start_time), "end_time": int(end_time)},
         )
-        return data.get("data") or {}
 
     async def async_cancel_visitor(self, visitor_id: str) -> None:
         """Cancel a visitor (soft delete — UniFi sets the status to CANCELLED)."""
@@ -1350,6 +1385,37 @@ class UnifiAccessHub:
             raise
         visitor = data.get("data")
         return visitor if isinstance(visitor, dict) else None
+
+    async def async_fetch_visitors(self, *, page_size: int = 100) -> list[dict]:
+        """Return every visitor the controller knows, following pagination.
+
+        Stops at ``_MAX_VISITOR_PAGES`` so a very large installation cannot
+        stall the call.
+        """
+        visitors: list[dict] = []
+        seen: set[str] = set()
+        for page in range(1, _MAX_VISITOR_PAGES + 1):
+            data = await self._developer_api(
+                "GET",
+                "/api/v1/developer/visitors",
+                params={"page_num": str(page), "page_size": str(page_size)},
+            )
+            entries = data.get("data")
+            if not isinstance(entries, list) or not entries:
+                break
+            added = 0
+            for entry in entries:
+                visitor_id = entry.get("id") if isinstance(entry, dict) else None
+                if not visitor_id or str(visitor_id) in seen:
+                    continue
+                seen.add(str(visitor_id))
+                visitors.append(entry)
+                added += 1
+            # A short page ends the walk; a page of nothing new means the
+            # controller ignored the page number, so walking on is pointless.
+            if len(entries) < page_size or not added:
+                break
+        return visitors
 
     async def async_download_visitor_qr(self, visitor_id: str) -> bytes:
         """Download a visitor's QR code as PNG image bytes."""
@@ -1873,13 +1939,10 @@ class UnifiAccessHub:
             await self._associate_preview(door_id, capture_id)
             return capture_id
 
-        # A preview that arrived moments ago and has not been handed out yet is
-        # the better picture, so it wins over the event's own still.
-        if await self._claim_preview(door_id, capture_id, only_if_new=True):
-            return capture_id
-
-        # Otherwise the still, right away so nothing has to wait for it — and
-        # the id stays open for a preview still to come.
+        # An event that has its own recording never takes a preview that
+        # arrived before it: such a preview was published earlier and shows the
+        # moment before the event. Only a preview published afterwards, and only
+        # while it differs from the one last handed out, may replace the still.
         self._pending_capture[door_id] = (capture_id, time.monotonic(), True)
         self.create_task(
             self._async_store_event_capture(door_id, capture_id, resource_id)
@@ -1896,9 +1959,24 @@ class UnifiAccessHub:
         """
         if self.captures is None:
             return
-        image = await self._async_event_snapshot(resource_id)
+        image = await self._async_event_snapshot_when_ready(resource_id)
         if image:
+            # A preview claimed this id while the still was being fetched. It
+            # shows the whole frame and was published for this event, so it
+            # stays.
+            if self._preview_capture.get(door_id) == capture_id:
+                _LOGGER.debug(
+                    "Capture %s already holds a preview; its still is discarded",
+                    capture_id,
+                )
+                return
             await self.captures.async_save(capture_id, image)
+            _LOGGER.debug(
+                "Event still stored for capture %s on door %s (%d bytes)",
+                capture_id,
+                door_id,
+                len(image),
+            )
             return
         # Only this event's own reservation may be withdrawn: by now a later
         # event at the same door may hold it, and withdrawing that one would
@@ -1906,14 +1984,41 @@ class UnifiAccessHub:
         pending = self._pending_capture.get(door_id)
         if pending is not None and pending[0] == capture_id:
             del self._pending_capture[door_id]
-            await self._associate_preview(door_id, capture_id)
+            # An access whose still never arrives may only take a preview that
+            # has not been handed out yet. An already used one is the previous
+            # event's picture, and a wrong picture is worse than none.
+            await self._associate_preview(door_id, capture_id, only_if_new=True)
+
+    async def _async_event_snapshot_when_ready(self, resource_id: str) -> bytes:
+        """Fetch an event's still once the controller has its recording.
+
+        The resource does not exist in the first moments after the event, so
+        the first attempt waits and further attempts follow while it is still
+        missing. Returns empty bytes once the attempts are used up; the caller
+        falls back to the door preview.
+        """
+        await asyncio.sleep(_SNAPSHOT_DELAY)
+        for attempt in range(_SNAPSHOT_RETRIES):
+            image = await self._async_event_snapshot(resource_id)
+            if image:
+                return image
+            if attempt + 1 < _SNAPSHOT_RETRIES:
+                await asyncio.sleep(_SNAPSHOT_RETRY_INTERVAL)
+        return b""
 
     async def _store_preview(self, door_id: str, capture_id: str, image: bytes) -> None:
         """Store a preview as an event's picture and remember which one it was."""
         if self.captures is None:
             return
         self._preview_used[door_id] = hashlib.sha256(image).digest()
+        self._preview_capture[door_id] = capture_id
         await self.captures.async_save(capture_id, image)
+        _LOGGER.debug(
+            "Preview stored for capture %s on door %s (%d bytes)",
+            capture_id,
+            door_id,
+            len(image),
+        )
 
     def _preview_is_new(self, door_id: str, image: bytes) -> bool:
         """Return whether this preview differs from the one last handed out."""
@@ -1976,17 +2081,27 @@ class UnifiAccessHub:
             return b""
         return image
 
-    async def _associate_preview(self, door_id: str, capture_id: str) -> None:
+    async def _associate_preview(
+        self, door_id: str, capture_id: str, *, only_if_new: bool = False
+    ) -> None:
         """Tie an event to the door preview, whichever of the two arrives first.
 
         The controller publishes the preview and the access record on
         independent paths. A preview that landed moments ago is stored right
         away; otherwise the id is held open for the one still to come.
+
+        ``only_if_new`` refuses a preview that has already been handed out. A
+        doorbell ring leaves it off, because it has no still of its own and the
+        preview is its only source.
         """
         if self.captures is None:
             return
-        if not await self._claim_preview(door_id, capture_id, only_if_new=False):
-            self._pending_capture[door_id] = (capture_id, time.monotonic(), False)
+        if not await self._claim_preview(door_id, capture_id, only_if_new=only_if_new):
+            self._pending_capture[door_id] = (
+                capture_id,
+                time.monotonic(),
+                only_if_new,
+            )
 
     async def _update_thumbnail(
         self, state: DoorState, url: str, last_update: int | None
@@ -2031,6 +2146,11 @@ class UnifiAccessHub:
                 self._pending_capture.pop(state.id, None)
                 await self._store_preview(state.id, capture_id, image)
                 return True
+            _LOGGER.debug(
+                "Preview unchanged; capture %s keeps its own still on door %s",
+                capture_id,
+                state.id,
+            )
         self._recent_thumbnail[state.id] = (image, now)
         return True
 
