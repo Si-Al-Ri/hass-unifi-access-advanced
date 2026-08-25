@@ -169,7 +169,7 @@ guests: {}                # passed through to the guest-pass card
 
 The visual editor offers the tab combinations as one setting — *Users, guests* / *Guests, users* / *Users only* / *Guests only* — so which tabs exist and in which order they sit is a single decision. Configure just one and the tab bar disappears; the card then simply is a users card or a guests card.
 
-The per-action switches decide what this particular dashboard may do: a card in the hallway can list users without being able to change anything. **Deleting is off by default** and has to be enabled deliberately.
+The per-action switches decide what this particular dashboard may do: a card on a shared dashboard can list users without being able to change anything. **Deleting is off by default** and has to be enabled deliberately.
 
 Each user carries a small icon showing what kind of account it is: **local** (`mdi:lan-connect`) for a UniFi OS account with a user name, **cloud** (`mdi:cloud-outline`) for one identified by its mail address. The user name itself never leaves the controller — it is a login.
 
@@ -355,7 +355,7 @@ Requires UniFi Access **3.3.10 or later** and websocket mode. Changes made in th
 
 A popup that appears **wherever you happen to be** in Home Assistant — not only on the dashboard that happens to hold a card. It shows the camera snapshot, who rang or who came in, and up to four buttons of your choosing, for instance the door release.
 
-This is the piece that normally takes a Fully Kiosk installation and a pile of automations loading dashboard URLs. Here it is a checkbox.
+This is the piece that normally takes a kiosk browser and a pile of automations loading dashboard URLs. Here it is a checkbox.
 
 ### Configured per door
 
@@ -376,9 +376,9 @@ The recipient filter applies to rings alone. A granted or denied access has an *
 
 ### Three things worth knowing
 
-> **It cannot wake a sleeping screen.** The popup lives in the Home Assistant frontend: if the tablet's display is off or the app is closed, nothing happens. Keep your Fully Kiosk screen-wake automation — what goes away is juggling dashboard URLs. For a locked phone, a push notification remains the right tool.
+> **It cannot wake a sleeping screen.** The popup lives in the Home Assistant frontend: if the tablet's display is off or the app is closed, nothing happens. A screen-wake automation is still needed; what goes away is juggling dashboard URLs. For a locked phone, a push notification remains the right tool.
 
-> **It works for restricted users too.** Home Assistant only lets an *administrator* subscribe to a custom event, so the popup travels as a state change of a per-door `Popup` event entity instead. That matters: a wall tablet is usually signed in as a restricted user, and a bus event would never reach it.
+> **It works for restricted users too.** Home Assistant only lets an *administrator* subscribe to a custom event, so the popup travels as a state change of a per-door `Popup` event entity instead. That matters: a kiosk browser is usually signed in as a restricted user, and a bus event would never reach it.
 
 > **It reads an undocumented part of the frontend** to reach Home Assistant's own state — every popup of this kind does. It is written defensively: if a future Home Assistant version changes that structure, the module does nothing at all rather than breaking your dashboard.
 

@@ -91,7 +91,7 @@ Releases of this fork ([Si-Al-Ri/hass-unifi-access-advanced](https://github.com/
   users and guests. The guests tab embeds the existing guest-pass card, so
   nothing about guest passes changes. Which tabs are shown, in which order, and
   which actions this particular dashboard may perform are all configurable in
-  the visual editor — a card in the hallway can list users without being able
+  the visual editor — a card on a shared dashboard can list users without being able
   to change anything, and deleting is opt-in.
 - **NFC cards are learned at the reader.** Pick a user, press *Learn card*,
   choose a reader, hold the card against it. Any reader that reports the
