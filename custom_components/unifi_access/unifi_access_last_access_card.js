@@ -710,7 +710,7 @@ class UnifiAccessLastAccessCard extends HTMLElement {
     row.className = "row";
     row.innerHTML = `
       <div class="av" style="background:${this._color(e.actor)}">
-        ${this._initials(e.actor)}
+        ${this._esc(this._initials(e.actor))}
       </div>
       <div class="info">
         <b>${this._esc(e.actor)}${
