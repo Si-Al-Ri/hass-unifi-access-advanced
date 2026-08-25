@@ -30,6 +30,7 @@ SERVICE_REVOKE = "revoke_guest_pass"
 SERVICE_EXTEND = "extend_guest_pass"
 SERVICE_LIST = "list_guest_passes"
 SERVICE_DELETE = "delete_guest_pass"
+SERVICE_ADOPT = "adopt_guest_pass"
 SERVICE_DOORBELL = "trigger_doorbell"
 SERVICE_LIST_GUARDS = "list_guards"
 
@@ -66,6 +67,7 @@ _SERVICES = (
     SERVICE_EXTEND,
     SERVICE_LIST,
     SERVICE_DELETE,
+    SERVICE_ADOPT,
     SERVICE_DOORBELL,
     SERVICE_LIST_GUARDS,
     *_USER_SERVICES,
@@ -121,6 +123,10 @@ _CREATE_SCHEMA = vol.Schema(
         ),
     }
 )
+# Adopting an existing visitor takes the same fields as creating one, plus the
+# visitor it applies to. Doors and credential types cannot be read back from the
+# controller, so both have to be given here.
+_ADOPT_SCHEMA = _CREATE_SCHEMA.extend({vol.Required("visitor_id"): cv.string})
 _REVOKE_SCHEMA = vol.Schema({vol.Required("visitor_id"): cv.string})
 _DELETE_SCHEMA = vol.Schema({vol.Required("visitor_id"): cv.string})
 _DOORBELL_SCHEMA = vol.Schema(
@@ -202,6 +208,23 @@ async def _handle_create(call: ServiceCall) -> ServiceResponse:
     manager = _manager_for_doors(call.hass, door_ids)
     try:
         return await manager.async_create(
+            name=call.data["name"],
+            door_ids=door_ids,
+            valid_from=_to_epoch(call.data["valid_from"]),
+            valid_until=_to_epoch(call.data["valid_until"]),
+            credentials=call.data["credentials"],
+        )
+    except (RuntimeError, ValueError) as err:
+        raise HomeAssistantError(str(err)) from err
+
+
+async def _handle_adopt(call: ServiceCall) -> ServiceResponse:
+    """Handle the adopt_guest_pass service."""
+    door_ids = call.data["door_id"]
+    manager = _manager_for_doors(call.hass, door_ids)
+    try:
+        return await manager.async_adopt(
+            visitor_id=call.data["visitor_id"],
             name=call.data["name"],
             door_ids=door_ids,
             valid_from=_to_epoch(call.data["valid_from"]),
@@ -618,6 +641,13 @@ def async_setup_services(hass: HomeAssistant) -> None:
         SERVICE_CREATE,
         _handle_create,
         schema=_CREATE_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_ADOPT,
+        _handle_adopt,
+        schema=_ADOPT_SCHEMA,
         supports_response=SupportsResponse.OPTIONAL,
     )
     hass.services.async_register(

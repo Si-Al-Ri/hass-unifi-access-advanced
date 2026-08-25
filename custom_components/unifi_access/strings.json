@@ -251,6 +251,36 @@
         }
       }
     },
+    "adopt_guest_pass": {
+      "name": "Adopt guest pass",
+      "description": "Takes a visitor that already exists in UniFi Access into Home Assistant. The doors and the credentials are set anew, because the controller does not report them.",
+      "fields": {
+        "visitor_id": {
+          "name": "Visitor ID",
+          "description": "ID of the visitor to take over."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name of the guest."
+        },
+        "door_id": {
+          "name": "Door IDs",
+          "description": "One or more IDs of the doors the guest may access."
+        },
+        "valid_from": {
+          "name": "Valid from",
+          "description": "Start of the access window."
+        },
+        "valid_until": {
+          "name": "Valid until",
+          "description": "End of the access window."
+        },
+        "credentials": {
+          "name": "Credential types",
+          "description": "Which credentials to issue — PIN code, QR code, or both."
+        }
+      }
+    },
     "revoke_guest_pass": {
       "name": "Revoke guest pass",
       "description": "Revokes a guest pass — the PIN or QR code stops working immediately.",

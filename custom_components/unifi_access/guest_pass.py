@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 from collections.abc import Callable, Iterable
 import contextlib
+import logging
 import time
 from typing import Any
 
@@ -21,7 +22,14 @@ from homeassistant.helpers.storage import Store
 from .const import EVENT_GUEST_ARRIVED, GUEST_STORAGE_KEY, GUEST_STORAGE_VERSION
 from .hub import DoorState, UnifiAccessHub
 
+_LOGGER = logging.getLogger(__name__)
+
 CREDENTIAL_TYPES = ("pin", "qr")
+
+# How long the controller's visitor list is reused before it is read again. The
+# card refreshes every 60 seconds, so without this every refresh would walk the
+# controller's pagination once more.
+_VISITOR_CACHE_TTL = 30.0
 
 # UniFi visitor status enum → card status key.
 _STATUS_MAP = {
@@ -87,6 +95,9 @@ class GuestPassManager:
         self._passes: dict[str, dict[str, Any]] = {}
         # Listener-unsubscribe handles for the per-door last_access hooks.
         self._unsubs: list[Callable[[], None]] = []
+        # The controller's visitor list, held for _VISITOR_CACHE_TTL seconds.
+        self._visitors: list[dict[str, Any]] = []
+        self._visitors_read: float = 0.0
 
     async def async_load(self) -> None:
         """Load the persisted pass registry."""
@@ -100,6 +111,21 @@ class GuestPassManager:
     def has_pass(self, visitor_id: str) -> bool:
         """Return whether a visitor id is in this manager's registry."""
         return visitor_id in self._passes
+
+    async def _async_visitors(self) -> list[dict[str, Any]]:
+        """Return the controller's visitor list, reusing a recent read."""
+        if (
+            self._visitors_read
+            and time.monotonic() - self._visitors_read < _VISITOR_CACHE_TTL
+        ):
+            return self._visitors
+        self._visitors = await self._hub.async_fetch_visitors()
+        self._visitors_read = time.monotonic()
+        return self._visitors
+
+    def _forget_visitors(self) -> None:
+        """Drop the cached list once the set of visitors has changed."""
+        self._visitors_read = 0.0
 
     # ------------------------------------------------------------------
     # Arrival capture via WebSocket access events
@@ -215,7 +241,7 @@ class GuestPassManager:
         self._passes[visitor_id] = record
         await self._async_save()
 
-        result = {**record, "status": "upcoming"}
+        result = {**record, "status": "upcoming", "managed": True}
         result.pop("door_ids", None)
         result.pop("created_at", None)
         return result
@@ -232,6 +258,89 @@ class GuestPassManager:
         except RuntimeError:
             with contextlib.suppress(RuntimeError):
                 await self._hub.async_cancel_visitor(visitor_id)
+
+    async def async_adopt(
+        self,
+        *,
+        visitor_id: str,
+        name: str,
+        door_ids: list[str],
+        valid_from: int,
+        valid_until: int,
+        credentials: list[str],
+    ) -> dict[str, Any]:
+        """Take a visitor that exists in UniFi into the registry.
+
+        Doors and credential types cannot be read back from the controller, so
+        both come from the caller: the door list is replaced (API ref 4.5) and
+        the chosen credentials are issued fresh. A PIN the visitor already had
+        is removed first, because the controller rejects a second one — and its
+        digits could not have been shown anyway.
+
+        A failure after the visitor was updated leaves it with the new doors and
+        window. It is deliberately not deleted: unlike a pass this integration
+        created, it existed beforehand.
+        """
+        creds = [c for c in credentials if c in CREDENTIAL_TYPES]
+        if not creds:
+            raise ValueError("At least one credential type (pin/qr) is required")
+        if not door_ids:
+            raise ValueError("At least one door is required")
+
+        visitor = await self._hub.async_get_visitor(visitor_id)
+        if visitor is None:
+            raise RuntimeError(f"No UniFi Access visitor with id {visitor_id}")
+
+        door_names = [
+            self._hub.doors[door_id].name if door_id in self._hub.doors else door_id
+            for door_id in door_ids
+        ]
+        first, last = split_name(name)
+
+        await self._hub.async_update_visitor(
+            visitor_id,
+            {
+                "first_name": first,
+                "last_name": last,
+                "start_time": int(valid_from),
+                "end_time": int(valid_until),
+                "resources": [{"id": door_id, "type": "door"} for door_id in door_ids],
+            },
+        )
+
+        pin: str | None = None
+        if "pin" in creds:
+            if visitor.get("pin_code"):
+                await self._hub.async_remove_visitor_pin(visitor_id)
+            pin = await self._hub.async_generate_pin()
+            await self._hub.async_assign_visitor_pin(visitor_id, pin)
+
+        qr_image: str | None = None
+        if "qr" in creds:
+            await self._hub.async_assign_visitor_qr(visitor_id)
+            qr_image = await self._async_qr_data_uri(visitor_id)
+
+        record: dict[str, Any] = {
+            "visitor_id": visitor_id,
+            "name": name,
+            "door_ids": list(door_ids),
+            "door_name": ", ".join(door_names),
+            "credentials": creds,
+            "valid_from": valid_from,
+            "valid_until": valid_until,
+            "created_at": int(time.time()),
+        }
+        if pin is not None:
+            record["pin"] = pin
+        if qr_image is not None:
+            record["qr_image"] = qr_image
+        self._passes[visitor_id] = record
+        await self._async_save()
+
+        result = {**record, "status": "upcoming", "managed": True}
+        result.pop("door_ids", None)
+        result.pop("created_at", None)
+        return result
 
     async def async_extend(
         self, visitor_id: str, valid_from: int, valid_until: int
@@ -311,10 +420,12 @@ class GuestPassManager:
             await self._hub.async_cancel_visitor(visitor_id)
         except RuntimeError as err:
             if "not found" in str(err).lower():
+                self._forget_visitors()
                 if self._passes.pop(visitor_id, None) is not None:
                     await self._async_save()
                 return
             raise
+        self._forget_visitors()
 
     async def async_delete(self, visitor_id: str) -> None:
         """Permanently delete a guest pass and drop it from the registry.
@@ -326,6 +437,7 @@ class GuestPassManager:
         except RuntimeError as err:
             if "not found" not in str(err).lower():
                 raise
+        self._forget_visitors()
         if self._passes.pop(visitor_id, None) is not None:
             await self._async_save()
 
@@ -345,6 +457,9 @@ class GuestPassManager:
             if visitor is None:
                 del self._passes[visitor_id]
                 changed = True
+                # A cached visitor list still holding this one would offer the
+                # just-pruned pass for adoption.
+                self._forget_visitors()
                 continue
 
             vfrom = int(visitor.get("start_time") or record.get("valid_from") or 0)
@@ -372,6 +487,9 @@ class GuestPassManager:
                 "valid_until": vuntil,
                 "status": key,
                 "arrived_at": record.get("arrived_at"),
+                # Tells the card that this pass is held in the registry and can
+                # therefore show its credentials and be extended.
+                "managed": True,
             }
             if key in _ACTIVE_KEYS:
                 if record.get("pin"):
@@ -382,6 +500,52 @@ class GuestPassManager:
 
         if changed:
             await self._async_save()
+        out.extend(await self._async_unmanaged(now))
+        return out
+
+    async def _async_unmanaged(self, now: int) -> list[dict[str, Any]]:
+        """Return the controller's visitors that this registry does not hold.
+
+        A pass created in UniFi itself, or one whose registry entry went with a
+        removed config entry, is listed so it can be adopted. Its doors and its
+        PIN stay unknown: the controller replaces the door list with an internal
+        group, and the plaintext PIN exists only at creation time.
+        """
+        try:
+            visitors = await self._async_visitors()
+        except RuntimeError as err:
+            # The registered passes are still worth showing when the full list
+            # cannot be read.
+            _LOGGER.debug("Could not list the controller's visitors: %s", err)
+            return []
+
+        out: list[dict[str, Any]] = []
+        for visitor in visitors:
+            visitor_id = str(visitor.get("id") or "")
+            if not visitor_id or visitor_id in self._passes:
+                continue
+            vuntil = int(visitor.get("end_time") or 0)
+            name = " ".join(
+                part
+                for part in (visitor.get("first_name"), visitor.get("last_name"))
+                if part
+            ).strip()
+            out.append(
+                {
+                    "visitor_id": visitor_id,
+                    # Never empty: an unnamed visitor still has to be selectable.
+                    "name": name or visitor_id,
+                    "door_name": "",
+                    "credentials": [],
+                    "valid_from": int(visitor.get("start_time") or 0),
+                    "valid_until": vuntil,
+                    "status": status_key(visitor.get("status"), vuntil, now),
+                    "arrived_at": None,
+                    "managed": False,
+                    # Whether a PIN exists is readable; its digits are not.
+                    "has_pin": bool(visitor.get("pin_code")),
+                }
+            )
         return out
 
     async def _async_qr_data_uri(self, visitor_id: str) -> str:

@@ -283,6 +283,36 @@
         }
       }
     },
+    "adopt_guest_pass": {
+      "name": "接管访客通行证",
+      "description": "将 UniFi Access 中已存在的访客接管到 Home Assistant。门和凭据需重新设置，因为控制器不会报告这些信息。",
+      "fields": {
+        "visitor_id": {
+          "name": "访客 ID",
+          "description": "要接管的访客 ID。"
+        },
+        "name": {
+          "name": "姓名",
+          "description": "访客姓名。"
+        },
+        "door_id": {
+          "name": "门 ID",
+          "description": "访客可通行的一个或多个门的 ID。"
+        },
+        "valid_from": {
+          "name": "生效时间",
+          "description": "门禁时段的开始。"
+        },
+        "valid_until": {
+          "name": "失效时间",
+          "description": "门禁时段的结束。"
+        },
+        "credentials": {
+          "name": "凭据类型",
+          "description": "签发哪种凭据 —— PIN 码、二维码或两者。"
+        }
+      }
+    },
     "revoke_guest_pass": {
       "name": "吊销访客通行证",
       "description": "吊销访客通行证 —— PIN 码或二维码立即失效。",

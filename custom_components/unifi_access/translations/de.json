@@ -251,6 +251,36 @@
         }
       }
     },
+    "adopt_guest_pass": {
+      "name": "Gastzugang übernehmen",
+      "description": "Übernimmt einen bereits in UniFi Access vorhandenen Besucher in Home Assistant. Türen und Zugangsarten werden neu festgelegt, weil der Controller sie nicht meldet.",
+      "fields": {
+        "visitor_id": {
+          "name": "Besucher-ID",
+          "description": "ID des zu übernehmenden Besuchers."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name des Gasts."
+        },
+        "door_id": {
+          "name": "Tür-IDs",
+          "description": "Eine oder mehrere IDs der Türen, die der Gast nutzen darf."
+        },
+        "valid_from": {
+          "name": "Gültig ab",
+          "description": "Beginn des Zugangszeitraums."
+        },
+        "valid_until": {
+          "name": "Gültig bis",
+          "description": "Ende des Zugangszeitraums."
+        },
+        "credentials": {
+          "name": "Zugangsarten",
+          "description": "Welche Zugangsarten ausgegeben werden — PIN-Code, QR-Code oder beides."
+        }
+      }
+    },
     "revoke_guest_pass": {
       "name": "Gastzugang widerrufen",
       "description": "Widerruft einen Gastzugang — der PIN- bzw. QR-Code funktioniert sofort nicht mehr.",

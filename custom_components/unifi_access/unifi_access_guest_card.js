@@ -33,6 +33,10 @@ const I18N = {
     act_extend: "Verlängern",
     act_revoke: "Widerrufen",
     act_delete: "Löschen",
+    btn_adopt: "Übernehmen",
+    act_adopt: "In HA übernehmen",
+    ct_unmanaged: "In Home Assistant nicht verwaltet. Beim Übernehmen werden Türen und Zugangsart neu festgelegt; ein vorhandener PIN wird dabei ersetzt.",
+    pin_present: "PIN vorhanden, hier nicht bekannt",
     confirm_delete: "Gastzugang „{name}“ endgültig löschen? Dies kann nicht rückgängig gemacht werden.",
     delete_failed: "Löschen fehlgeschlagen: ",
     until_prefix: "bis ",
@@ -70,6 +74,10 @@ const I18N = {
     act_extend: "Extend",
     act_revoke: "Revoke",
     act_delete: "Delete",
+    btn_adopt: "Adopt",
+    act_adopt: "Adopt into HA",
+    ct_unmanaged: "Not managed in Home Assistant. Adopting sets the doors and the credential type anew; an existing PIN is replaced.",
+    pin_present: "PIN exists, not known here",
     confirm_delete: "Permanently delete guest pass “{name}”? This cannot be undone.",
     delete_failed: "Delete failed: ",
     until_prefix: "until ",
@@ -107,6 +115,10 @@ const I18N = {
     act_extend: "Estendi",
     act_revoke: "Revoca",
     act_delete: "Elimina",
+    btn_adopt: "Acquisisci",
+    act_adopt: "Acquisisci in HA",
+    ct_unmanaged: "Non gestito in Home Assistant. Con l'acquisizione porte e tipo di credenziale vengono impostati di nuovo; un PIN esistente viene sostituito.",
+    pin_present: "PIN presente, qui non noto",
     confirm_delete: "Eliminare definitivamente il pass ospite “{name}”? L'operazione non è reversibile.",
     delete_failed: "Eliminazione non riuscita: ",
     until_prefix: "fino al ",
@@ -144,6 +156,10 @@ const I18N = {
     act_extend: "Verlengen",
     act_revoke: "Intrekken",
     act_delete: "Verwijderen",
+    btn_adopt: "Overnemen",
+    act_adopt: "Overnemen in HA",
+    ct_unmanaged: "Niet beheerd in Home Assistant. Bij het overnemen worden deuren en soort toegangsbewijs opnieuw ingesteld; een bestaande pincode wordt vervangen.",
+    pin_present: "Pincode aanwezig, hier niet bekend",
     confirm_delete: "Gastpas “{name}” definitief verwijderen? Dit kan niet ongedaan worden gemaakt.",
     delete_failed: "Verwijderen mislukt: ",
     until_prefix: "tot ",
@@ -181,6 +197,10 @@ const I18N = {
     act_extend: "延长",
     act_revoke: "撤销",
     act_delete: "删除",
+    btn_adopt: "接管",
+    act_adopt: "接管到 HA",
+    ct_unmanaged: "未在 Home Assistant 中管理。接管时将重新设置门和凭据类型；已有的 PIN 码会被替换。",
+    pin_present: "存在 PIN 码，此处未知",
     confirm_delete: "确定要永久删除访客通行证“{name}”吗？此操作无法撤销。",
     delete_failed: "删除失败：",
     until_prefix: "至 ",
@@ -219,8 +239,10 @@ class UnifiAccessGuestCard extends HTMLElement {
     this._doors = [];
     this._passes = [];
     this._error = null;
-    this._mode = "create"; // "create" | "extend"
+    this._mode = "create"; // "create" | "extend" | "adopt"
     this._extendId = null;
+    // The visitor being taken over from UniFi, while the form is in adopt mode.
+    this._adoptId = null;
     this._creds = new Set(["pin"]);
     this._selDoors = new Set();
     this._expanded = new Set();
@@ -440,6 +462,14 @@ class UnifiAccessGuestCard extends HTMLElement {
         }
         .lnk.danger { color: var(--error-color); }
         .lnk:hover { text-decoration:underline; }
+        /* A pass that only exists in UniFi offers two icons instead of the
+           three links: it can be adopted or deleted, nothing else. */
+        .iconbar { justify-content:center; gap:22px; margin-top:12px; }
+        .iconbtn {
+          background:none; border:none; cursor:pointer; padding:6px;
+          color: var(--primary-color); --mdc-icon-size:26px; line-height:0;
+        }
+        .iconbtn.danger { color: var(--error-color); }
 
         /* ---- form ---- */
         .toggle {
@@ -636,6 +666,33 @@ class UnifiAccessGuestCard extends HTMLElement {
     this._showForm();
   }
 
+  // Taking a UniFi visitor over uses the create form, not the extend form:
+  // doors and credential type cannot be read back from the controller, so both
+  // have to be chosen again. The name and the window are prefilled.
+  _startAdopt(pass) {
+    this._mode = "adopt";
+    this._adoptId = pass.visitor_id;
+    this._el.name.value = pass.name || "";
+    this._el.name.disabled = false;
+    this._el.doorwrap.classList.remove("hidden");
+    this._selDoors = new Set();
+    this._fillDoors();
+    this._el.credwrap.classList.remove("hidden");
+    this._creds = new Set(["pin"]);
+    this._el.cPin.classList.add("on");
+    this._el.cQr.classList.remove("on");
+    // The same window every other mode offers. The visitor's own window is
+    // deliberately not reused: the controller rejects an update that would put
+    // the visit entirely in the past, which is exactly the case for the expired
+    // passes this mode exists for.
+    this._defaultTimes();
+    this._el.submit.textContent = this._t("btn_adopt");
+    this._showForm();
+    // Re-render so the form is placed inside this visitor's block.
+    this._expanded.add(pass.visitor_id);
+    this._renderList();
+  }
+
   _startExtend(pass) {
     this._mode = "extend";
     this._extendId = pass.visitor_id;
@@ -666,15 +723,16 @@ class UnifiAccessGuestCard extends HTMLElement {
     this._formHome.appendChild(this._el.form);
     this._mode = "create";
     this._extendId = null;
+    this._adoptId = null;
   }
 
-  // True while the extend form belongs inside this pass's expanded block.
-  _extendingInside(visitorId) {
-    return (
-      this._mode === "extend" &&
-      this._extendId === visitorId &&
-      !this._el.form.classList.contains("hidden")
-    );
+  // True while the form belongs inside this pass's expanded block — which is
+  // the case for extending and for adopting, but not for creating.
+  _formInside(visitorId) {
+    if (this._el.form.classList.contains("hidden")) return false;
+    if (this._mode === "extend") return this._extendId === visitorId;
+    if (this._mode === "adopt") return this._adoptId === visitorId;
+    return false;
   }
 
   _formError(msg) {
@@ -699,7 +757,10 @@ class UnifiAccessGuestCard extends HTMLElement {
       if (!name) return this._formError(this._t("err_name"));
       if (!this._selDoors.size) return this._formError(this._t("err_door"));
       if (!this._creds.size) return this._formError(this._t("err_cred"));
-      service = "create_guest_pass";
+      // Adopting takes the same fields as creating; only the visitor it
+      // applies to comes on top.
+      const adopt = this._mode === "adopt";
+      service = adopt ? "adopt_guest_pass" : "create_guest_pass";
       data = {
         name,
         door_id: [...this._selDoors],
@@ -707,6 +768,7 @@ class UnifiAccessGuestCard extends HTMLElement {
         valid_until: until,
         credentials: [...this._creds],
       };
+      if (adopt) data.visitor_id = this._adoptId;
     }
 
     this._busy = true;
@@ -782,9 +844,15 @@ class UnifiAccessGuestCard extends HTMLElement {
     const st = STATUS[p.status] || STATUS.expired;
     const expanded = this._expanded.has(p.visitor_id);
     const until = new Date((p.valid_until || 0) * 1000).toLocaleString();
-    const creds = (p.credentials || [])
-      .map((c) => (c === "qr" ? "QR" : "PIN"))
-      .join(" + ");
+    // A pass the registry does not hold: it exists in UniFi, but its doors and
+    // its PIN cannot be read back from the controller. An older backend that
+    // does not send the flag at all is treated as managed, as before.
+    const managed = p.managed !== false;
+    const creds = managed
+      ? (p.credentials || []).map((c) => (c === "qr" ? "QR" : "PIN")).join(" + ")
+      : p.has_pin
+        ? "PIN"
+        : "";
 
     // Show "Angekommen <time>" in green only while the pass is active
     // (arrived) or expired; otherwise show the validity end time.
@@ -812,14 +880,16 @@ class UnifiAccessGuestCard extends HTMLElement {
       )}</div>
       <div class="pinfo">
         <b>${this._esc(p.name || "—")}</b>
-        <span>${this._esc(p.door_name || "")} · ${creds} · ${tail}</span>
+        <span>${[this._esc(p.door_name || ""), this._esc(creds), tail]
+          .filter(Boolean)
+          .join(" · ")}</span>
       </div>
       <span class="badge ${st.cls}">${this._esc(this._t(st.key))}</span>`;
     head.addEventListener("click", () => {
       if (expanded) {
         // Collapsing the guest whose form is open cancels the extension —
         // otherwise the form would be left with nowhere to go.
-        if (this._extendingInside(p.visitor_id)) this._hideForm();
+        if (this._formInside(p.visitor_id)) this._hideForm();
         this._expanded.delete(p.visitor_id);
       } else {
         this._expanded.add(p.visitor_id);
@@ -832,42 +902,75 @@ class UnifiAccessGuestCard extends HTMLElement {
       const det = document.createElement("div");
       det.className = "pdetail";
       let inner = "";
-      if (p.pin) {
-        inner += `<div class="ct">${this._esc(this._t("cred_pin"))}</div><div class="pin">${this._esc(p.pin)}</div>`;
-      }
-      if (p.qr_image) {
-        inner += `<div class="ct">${this._esc(this._t("cred_qr"))}</div><div><img src="${p.qr_image}" alt="QR"/></div>`;
-      }
-      if (!p.pin && !p.qr_image) {
-        inner += `<div class="ct">${this._esc(this._t("ct_inactive"))}</div>`;
+      if (!managed) {
+        inner += `<div class="ct">${this._esc(this._t("ct_unmanaged"))}</div>`;
+        if (p.has_pin) {
+          inner += `<div class="ct">${this._esc(this._t("pin_present"))}</div>`;
+        }
+      } else {
+        if (p.pin) {
+          inner += `<div class="ct">${this._esc(this._t("cred_pin"))}</div><div class="pin">${this._esc(p.pin)}</div>`;
+        }
+        if (p.qr_image) {
+          inner += `<div class="ct">${this._esc(this._t("cred_qr"))}</div><div><img src="${p.qr_image}" alt="QR"/></div>`;
+        }
+        if (!p.pin && !p.qr_image) {
+          inner += `<div class="ct">${this._esc(this._t("ct_inactive"))}</div>`;
+        }
       }
       det.innerHTML = inner;
       const act = document.createElement("div");
-      act.className = "actions";
-      act.style.cssText = "justify-content:center;margin-top:12px";
-      const ext = document.createElement("button");
-      ext.className = "lnk";
-      ext.textContent = this._t("act_extend");
-      ext.addEventListener("click", () => this._startExtend(p));
-      const rev = document.createElement("button");
-      rev.className = "lnk danger";
-      rev.textContent = this._t("act_revoke");
-      rev.addEventListener("click", () => this._revoke(p));
-      const del = document.createElement("button");
-      del.className = "lnk danger";
-      del.textContent = this._t("act_delete");
-      del.addEventListener("click", () => this._delete(p));
-      act.appendChild(ext);
-      act.appendChild(rev);
-      act.appendChild(del);
+      if (managed) {
+        act.className = "actions";
+        act.style.cssText = "justify-content:center;margin-top:12px";
+        const ext = document.createElement("button");
+        ext.className = "lnk";
+        ext.textContent = this._t("act_extend");
+        ext.addEventListener("click", () => this._startExtend(p));
+        const rev = document.createElement("button");
+        rev.className = "lnk danger";
+        rev.textContent = this._t("act_revoke");
+        rev.addEventListener("click", () => this._revoke(p));
+        const del = document.createElement("button");
+        del.className = "lnk danger";
+        del.textContent = this._t("act_delete");
+        del.addEventListener("click", () => this._delete(p));
+        act.appendChild(ext);
+        act.appendChild(rev);
+        act.appendChild(del);
+      } else {
+        act.className = "actions iconbar";
+        act.appendChild(
+          this._iconButton("mdi:check", this._t("act_adopt"), "", () =>
+            this._startAdopt(p),
+          ),
+        );
+        act.appendChild(
+          this._iconButton("mdi:close", this._t("act_delete"), "danger", () =>
+            this._delete(p),
+          ),
+        );
+      }
       det.appendChild(act);
-      if (this._extendingInside(p.visitor_id)) det.appendChild(this._el.form);
+      if (this._formInside(p.visitor_id)) det.appendChild(this._el.form);
       wrap.appendChild(det);
     }
     return wrap;
   }
 
   // ---- small helpers ----------------------------------------------------
+
+  // The icon name is a literal from this file, never a value from the backend.
+  _iconButton(icon, label, cls, handler) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `iconbtn${cls ? " " + cls : ""}`;
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    button.innerHTML = `<ha-icon icon="${icon}"></ha-icon>`;
+    button.addEventListener("click", handler);
+    return button;
+  }
 
   _initials(name) {
     const parts = String(name || "?").trim().split(/\s+/).slice(0, 2);

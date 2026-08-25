@@ -283,6 +283,36 @@
         }
       }
     },
+    "adopt_guest_pass": {
+      "name": "Acquisisci pass ospite",
+      "description": "Acquisisce in Home Assistant un visitatore già presente in UniFi Access. Porte e credenziali vengono impostate di nuovo, perché il controller non le comunica.",
+      "fields": {
+        "visitor_id": {
+          "name": "ID visitatore",
+          "description": "ID del visitatore da acquisire."
+        },
+        "name": {
+          "name": "Nome",
+          "description": "Nome dell'ospite."
+        },
+        "door_id": {
+          "name": "ID porte",
+          "description": "Uno o più ID delle porte a cui l'ospite può accedere."
+        },
+        "valid_from": {
+          "name": "Valido da",
+          "description": "Inizio della finestra di accesso."
+        },
+        "valid_until": {
+          "name": "Valido fino a",
+          "description": "Fine della finestra di accesso."
+        },
+        "credentials": {
+          "name": "Tipi di credenziale",
+          "description": "Quali credenziali emettere — codice PIN, codice QR o entrambi."
+        }
+      }
+    },
     "revoke_guest_pass": {
       "name": "Revoca pass ospite",
       "description": "Revoca un pass ospite: il codice PIN o QR smette immediatamente di funzionare.",

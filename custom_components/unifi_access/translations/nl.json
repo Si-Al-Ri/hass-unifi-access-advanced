@@ -283,6 +283,36 @@
         }
       }
     },
+    "adopt_guest_pass": {
+      "name": "Gastpas overnemen",
+      "description": "Neemt een bezoeker die al in UniFi Access bestaat over in Home Assistant. Deuren en toegangsbewijzen worden opnieuw ingesteld, omdat de controller ze niet meldt.",
+      "fields": {
+        "visitor_id": {
+          "name": "Bezoekers-ID",
+          "description": "ID van de over te nemen bezoeker."
+        },
+        "name": {
+          "name": "Naam",
+          "description": "Naam van de gast."
+        },
+        "door_id": {
+          "name": "Deur-ID's",
+          "description": "Een of meer ID's van de deuren waartoe de gast toegang krijgt."
+        },
+        "valid_from": {
+          "name": "Geldig vanaf",
+          "description": "Begin van het toegangsvenster."
+        },
+        "valid_until": {
+          "name": "Geldig tot",
+          "description": "Einde van het toegangsvenster."
+        },
+        "credentials": {
+          "name": "Soorten toegangsbewijs",
+          "description": "Welke toegangsbewijzen worden uitgegeven — pincode, QR-code of beide."
+        }
+      }
+    },
     "revoke_guest_pass": {
       "name": "Gastpas intrekken",
       "description": "Trekt een gastpas in: de pincode of QR-code werkt onmiddellijk niet meer.",
