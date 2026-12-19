@@ -94,7 +94,9 @@ Undecided between this and the [core UniFi Access integration](#core-integration
 
 ## Installation
 
-**Via HACS** — search for *Unifi Access*. If it does not appear, add `https://github.com/Si-Al-Ri/hass-unifi-access-advanced` as a custom repository, then install and restart Home Assistant.
+**Via the Marketplace** (Home Assistant 2026.11 and newer) — open **Settings → Marketplace**, choose **Add from link** and enter `Si-Al-Ri/hass-unifi-access-advanced`. Adding a repository this way needs the Marketplace connected to GitHub; it then checks for new versions every 48 hours. Install and restart Home Assistant.
+
+**Via HACS** (Home Assistant 2026.10 and older) — add `https://github.com/Si-Al-Ri/hass-unifi-access-advanced` as a custom repository, then install and restart.
 
 **Manually** — copy `custom_components/unifi_access` into your `config/custom_components` folder and restart.
 
@@ -586,7 +588,7 @@ This fork will keep being maintained. It exists for people who need something co
 1. **Settings → Devices & Services → Unifi Access**
 2. Three-dot menu (⋮) on the integration card → **Delete**
 3. Restart Home Assistant
-4. If you installed via HACS, you can uninstall the repository there afterwards
+4. If you installed it through the Marketplace or HACS, you can remove the repository there afterwards
 
 ---
 
