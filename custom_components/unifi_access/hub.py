@@ -1659,9 +1659,10 @@ class UnifiAccessHub:
         """Build the attributes published for a doorbell press.
 
         ``guard_ids`` names the users the controller notifies for this ring;
-        ``guard_names`` resolves them for humans. Both stay out of the
-        attributes unless the controller reports something, so doors without an
-        intercom are unaffected. Names come from the cache only — a lookup must
+        ``guard_names`` resolves them for humans. ``room_id`` identifies the
+        intercom room the press came from. All three stay out of the attributes
+        unless the controller reports something, so doors without an intercom
+        are unaffected. Names come from the cache only — a lookup must
         never delay a ring — and unknown ids are resolved in the background.
         """
         attributes: dict[str, Any] = {
@@ -1669,6 +1670,9 @@ class UnifiAccessHub:
             "door_id": state.id,
             "type": DOORBELL_START_EVENT,
         }
+        room_id = getattr(data, "room_id", "")
+        if isinstance(room_id, str) and room_id:
+            attributes["room_id"] = room_id
         guard_ids = self._reported_guard_ids(data)
         if guard_ids:
             attributes["guard_ids"] = guard_ids
