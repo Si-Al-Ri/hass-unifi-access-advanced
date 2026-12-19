@@ -85,6 +85,9 @@ class TemporaryLockRuleIntervalNumberEntity(RestoreNumber):
         """Select Door Lock Rule Interval (in minutes)."""
         self._attr_native_value = value
         self.door.lock_rule_interval = int(value)
+        # The entity does not poll, so nothing else writes the new value back
+        # to the state machine.
+        self.async_write_ha_state()
 
 
 class _DoorTravelTimeNumberEntity(RestoreNumber):
@@ -134,6 +137,9 @@ class _DoorTravelTimeNumberEntity(RestoreNumber):
         """Set the travel time."""
         self._attr_native_value = value
         self._apply(int(value))
+        # The entity does not poll, so nothing else writes the new value back
+        # to the state machine.
+        self.async_write_ha_state()
 
 
 class DoorOpenTimeNumberEntity(_DoorTravelTimeNumberEntity):
