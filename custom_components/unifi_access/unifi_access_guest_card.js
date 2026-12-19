@@ -13,6 +13,7 @@ const DOMAIN = "unifi_access";
 const I18N = {
   de: {
     header: "UniFi Access · Gastzugänge",
+    header_short: "Gastzugänge",
     loading: "Lädt…",
     empty: "Noch keine Gastzugänge.",
     error_prefix: "Fehler: ",
@@ -54,6 +55,7 @@ const I18N = {
   },
   en: {
     header: "UniFi Access · Guest Passes",
+    header_short: "Guest Passes",
     loading: "Loading…",
     empty: "No guest passes yet.",
     error_prefix: "Error: ",
@@ -95,6 +97,7 @@ const I18N = {
   },
   it: {
     header: "UniFi Access · Pass ospiti",
+    header_short: "Pass ospiti",
     loading: "Caricamento…",
     empty: "Nessun pass ospite.",
     error_prefix: "Errore: ",
@@ -136,6 +139,7 @@ const I18N = {
   },
   nl: {
     header: "UniFi Access · Gastpassen",
+    header_short: "Gastpassen",
     loading: "Laden…",
     empty: "Nog geen gastpassen.",
     error_prefix: "Fout: ",
@@ -177,6 +181,7 @@ const I18N = {
   },
   "zh-Hans": {
     header: "UniFi Access · 访客通行证",
+    header_short: "访客通行证",
     loading: "加载中…",
     empty: "暂无访客通行证。",
     error_prefix: "错误：",
@@ -256,6 +261,9 @@ class UnifiAccessGuestCard extends HTMLElement {
 
   setConfig(config) {
     this._config = config || {};
+    // Set by a card that draws its own frame around this one: the chrome and
+    // the long title are then left out, because both already exist outside.
+    this._embedded = !!this._config.embedded;
   }
 
   set hass(hass) {
@@ -419,13 +427,23 @@ class UnifiAccessGuestCard extends HTMLElement {
           padding:16px 18px 12px; font-size:18px; font-weight:500;
         }
         .head svg { width:22px; height:22px; fill: var(--primary-color); }
+        /* Embedded in another card, the outer card already provides frame and
+           padding; a second set of both would nest two frames. */
+        .embedded { background:none; border:none; box-shadow:none; }
+        .embedded .head { padding:2px 0 10px; }
+        .embedded .section { padding:0; }
         .section { padding: 4px 14px 14px; }
         .divider { height:1px; background: var(--divider-color); }
         .muted { color: var(--secondary-text-color); font-size: 13px; padding: 10px 4px; }
         .err { color: var(--error-color); font-size: 13px; padding: 8px 4px; }
 
         /* ---- pass list ---- */
-        .pass { border-radius:12px; margin-top:8px; background: var(--secondary-background-color); }
+        .pass {
+          border-radius: var(--ua-entry-radius,12px);
+          margin-top: var(--ua-entry-gap,8px);
+          background: var(--ua-entry-background, var(--secondary-background-color));
+          border: var(--ua-entry-border, none);
+        }
         .pass:first-child { margin-top:2px; }
         .phead {
           display:flex; align-items:center; gap:11px; padding:10px 12px; cursor:pointer;
@@ -522,10 +540,10 @@ class UnifiAccessGuestCard extends HTMLElement {
         .ferr { color: var(--error-color); font-size:12.5px; margin-bottom:8px; }
         .hidden { display:none !important; }
       </style>
-      <ha-card>
+      <ha-card class="${this._embedded ? "embedded" : ""}">
         <div class="head">
           <svg viewBox="0 0 24 24"><path d="M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4Z"/></svg>
-          ${this._esc(this._t("header"))}
+          ${this._esc(this._t(this._embedded ? "header_short" : "header"))}
         </div>
         <div class="section">
           <div id="list" class="muted">${this._esc(this._t("loading"))}</div>

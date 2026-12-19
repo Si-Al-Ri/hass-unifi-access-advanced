@@ -41,6 +41,7 @@ const TABS = ["users", "guests"];
 const I18N = {
   de: {
     header: "UniFi Access · Verwaltung",
+    head_users: "Benutzerverwaltung",
     tab_users: "Benutzer",
     tab_guests: "Gäste",
     loading: "Lädt…",
@@ -53,7 +54,7 @@ const I18N = {
     acct_cloud: "Cloud-Konto",
     st_active: "Aktiv",
     st_deactivated: "Deaktiviert",
-    new_user: "Neuer Benutzer",
+    new_user: "+ Neuer Benutzer",
     f_first: "Vorname",
     f_last: "Nachname",
     f_email: "E-Mail (optional)",
@@ -110,6 +111,7 @@ const I18N = {
   },
   en: {
     header: "UniFi Access · Management",
+    head_users: "User management",
     tab_users: "Users",
     tab_guests: "Guests",
     loading: "Loading…",
@@ -122,7 +124,7 @@ const I18N = {
     acct_cloud: "Cloud account",
     st_active: "Active",
     st_deactivated: "Deactivated",
-    new_user: "New user",
+    new_user: "+ New user",
     f_first: "First name",
     f_last: "Last name",
     f_email: "Email (optional)",
@@ -178,6 +180,7 @@ const I18N = {
   },
   it: {
     header: "UniFi Access · Gestione",
+    head_users: "Gestione utenti",
     tab_users: "Utenti",
     tab_guests: "Ospiti",
     loading: "Caricamento…",
@@ -190,7 +193,7 @@ const I18N = {
     acct_cloud: "Account cloud",
     st_active: "Attivo",
     st_deactivated: "Disattivato",
-    new_user: "Nuovo utente",
+    new_user: "+ Nuovo utente",
     f_first: "Nome",
     f_last: "Cognome",
     f_email: "Email (facoltativa)",
@@ -247,6 +250,7 @@ const I18N = {
   },
   nl: {
     header: "UniFi Access · Beheer",
+    head_users: "Gebruikersbeheer",
     tab_users: "Gebruikers",
     tab_guests: "Gasten",
     loading: "Laden…",
@@ -259,7 +263,7 @@ const I18N = {
     acct_cloud: "Cloud-account",
     st_active: "Actief",
     st_deactivated: "Gedeactiveerd",
-    new_user: "Nieuwe gebruiker",
+    new_user: "+ Nieuwe gebruiker",
     f_first: "Voornaam",
     f_last: "Achternaam",
     f_email: "E-mail (optioneel)",
@@ -316,6 +320,7 @@ const I18N = {
   },
   "zh-Hans": {
     header: "UniFi Access · 管理",
+    head_users: "用户管理",
     tab_users: "用户",
     tab_guests: "访客",
     loading: "加载中…",
@@ -328,7 +333,7 @@ const I18N = {
     acct_cloud: "云账户",
     st_active: "已启用",
     st_deactivated: "已停用",
-    new_user: "新建用户",
+    new_user: "+ 新建用户",
     f_first: "名",
     f_last: "姓",
     f_email: "电子邮件（可选）",
@@ -642,6 +647,10 @@ class UnifiAccessManagementCard extends HTMLElement {
           padding:16px 18px 10px; font-size:18px; font-weight:500;
         }
         .head svg { width:22px; height:22px; fill: var(--primary-color); }
+        .head ha-icon { --mdc-icon-size:22px; color: var(--primary-color); }
+        /* The heading of a pane sits inside the pane's own padding, so it
+           carries none of its own on the sides. */
+        .head.pane-head { padding:2px 0 10px; }
         .tabs {
           display:flex; gap:4px; padding:0 14px;
           border-bottom:1px solid var(--divider-color,#e0e0e0);
@@ -652,7 +661,18 @@ class UnifiAccessManagementCard extends HTMLElement {
           color: var(--secondary-text-color); border-bottom:2px solid transparent;
         }
         .tab.on { color: var(--primary-color); border-bottom-color: var(--primary-color); }
-        .pane { padding: 10px 14px 16px; }
+        /* The blocks around a user and around a guest pass share these
+           values. Custom properties cross the shadow boundary, so the
+           embedded guest card picks them up; standing alone it falls back to
+           its own. */
+        .pane {
+          padding: 10px 14px 16px;
+          --ua-entry-background: var(--ha-card-background, var(--card-background-color));
+          --ua-entry-border: var(--ha-card-border-width,1px) solid
+                             var(--ha-card-border-color, var(--divider-color));
+          --ua-entry-radius: 12px;
+          --ua-entry-gap: 8px;
+        }
         .pane.hidden, .hidden { display:none; }
         .muted { color: var(--secondary-text-color); font-size:14px; padding:8px 4px; }
         .note {
@@ -661,11 +681,17 @@ class UnifiAccessManagementCard extends HTMLElement {
         }
         .note.err { background: var(--error-color,#db4437); color:#fff; }
         .note.ok { background: var(--success-color,#43a047); color:#fff; }
-        .row {
-          display:flex; align-items:center; gap:12px; padding:10px 6px;
-          border-bottom:1px solid var(--divider-color,#e0e0e0); cursor:pointer;
+        .entry {
+          border-radius: var(--ua-entry-radius,12px);
+          margin-top: var(--ua-entry-gap,8px);
+          background: var(--ua-entry-background, var(--secondary-background-color));
+          border: var(--ua-entry-border, none);
         }
-        .row:last-of-type { border-bottom:none; }
+        .entry:first-child { margin-top:2px; }
+        .row {
+          display:flex; align-items:center; gap:12px; padding:10px 12px;
+          cursor:pointer;
+        }
         .av {
           width:34px; height:34px; border-radius:50%; flex:0 0 auto;
           display:flex; align-items:center; justify-content:center;
@@ -683,7 +709,10 @@ class UnifiAccessManagementCard extends HTMLElement {
           --mdc-icon-size:18px; flex:0 0 auto;
           color: var(--secondary-text-color);
         }
-        .detail { padding:4px 6px 14px 58px; font-size:14px; }
+        .detail {
+          padding:10px 12px 14px; font-size:14px;
+          border-top:1px solid var(--divider-color,#e0e0e0);
+        }
         .drow { display:flex; gap:8px; padding:3px 0; align-items:baseline; }
         .dlabel { color: var(--secondary-text-color); min-width:120px; flex:0 0 auto; }
         .chips { display:flex; flex-wrap:wrap; gap:6px; }
@@ -711,6 +740,14 @@ class UnifiAccessManagementCard extends HTMLElement {
         .btn.primary { background: var(--primary-color); color:#fff; border-color:transparent; }
         .btn.danger { color: var(--error-color,#db4437); border-color: currentColor; }
         .btn:disabled { opacity:.5; cursor:default; }
+        /* Same shape as the guest card's create button, at a third of the
+           width. */
+        .toggle {
+          width:34%; min-width:170px; max-width:100%; padding:12px;
+          border-radius:11px; border:1px dashed var(--primary-color);
+          background:none; color: var(--primary-color);
+          font:inherit; font-size:14px; cursor:pointer;
+        }
         /* Inner inset of a form control: its border plus its left padding.
            The label is indented by the same amount so its text starts exactly
            where the text in the field does. */
@@ -739,11 +776,15 @@ class UnifiAccessManagementCard extends HTMLElement {
       </style>
       <ha-card>
         <div class="head">
-          <svg viewBox="0 0 24 24"><path d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0 2c-4 0-9 2-9 5v3h18v-3c0-3-5-5-9-5Z"/></svg>
+          <ha-icon icon="mdi:cog-outline"></ha-icon>
           <span id="title"></span>
         </div>
         <div class="tabs" id="tabs"></div>
         <div class="pane" id="pane-users">
+          <div class="head pane-head">
+            <svg viewBox="0 0 24 24"><path d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0 2c-4 0-9 2-9 5v3h18v-3c0-3-5-5-9-5Z"/></svg>
+            <span id="head-users"></span>
+          </div>
           <div id="enroll"></div>
           <div id="notice"></div>
           <div id="list" class="muted"></div>
@@ -767,6 +808,7 @@ class UnifiAccessManagementCard extends HTMLElement {
     const $ = (id) => this.shadowRoot.getElementById(id);
     this._el = {
       title: $("title"),
+      headUsers: $("head-users"),
       tabs: $("tabs"),
       panes: { users: $("pane-users"), guests: $("pane-guests") },
       enroll: $("enroll"),
@@ -794,6 +836,7 @@ class UnifiAccessManagementCard extends HTMLElement {
   _renderAll() {
     if (!this._el) return;
     this._el.title.textContent = this._t("header");
+    this._el.headUsers.textContent = this._t("head_users");
     this._renderTabs();
     this._renderUsers();
     this._renderEnroll();
@@ -863,6 +906,7 @@ class UnifiAccessManagementCard extends HTMLElement {
       card.setConfig({
         type: "custom:unifi-access-guest-card",
         ...(this._config.guests || {}),
+        embedded: true,
       });
     }
     card.hass = this._hass;
@@ -905,7 +949,7 @@ class UnifiAccessManagementCard extends HTMLElement {
     box.innerHTML = "";
     if (!this._opts.allow_create) return;
     const btn = document.createElement("button");
-    btn.className = "btn primary";
+    btn.className = "toggle";
     btn.textContent = this._t("new_user");
     btn.addEventListener("click", () => this._openForm());
     box.appendChild(btn);
@@ -913,6 +957,7 @@ class UnifiAccessManagementCard extends HTMLElement {
 
   _userRow(user) {
     const wrap = document.createElement("div");
+    wrap.className = "entry";
     const active = String(user.status || "").toUpperCase() !== "DEACTIVATED";
     const local = user.account === "local";
     const row = document.createElement("div");
