@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Nothing yet.
+
+---
+
+# Fork releases
+
+Releases of this fork ([Si-Al-Ri/hass-unifi-access-advanced](https://github.com/Si-Al-Ri/hass-unifi-access-advanced)).
+
+## [3.3.3] - 2026-12-19
+
+This release carries everything since 3.3.0, including the changes listed under
+3.3.1 and 3.3.2 below, which were never published on their own.
+
 ### Added
 - **Popup on door events.** A popup that appears wherever you are in Home
   Assistant — not only on the dashboard that holds a card. It shows the camera
@@ -24,16 +37,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   otherwise. The snapshot stands in until the stream has its first frame, and
   stays if the stream never starts. The stream is torn down when the popup
   closes.
-
----
-
-# Fork releases
-
-Releases of this fork ([Si-Al-Ri/hass-unifi-access-advanced](https://github.com/Si-Al-Ri/hass-unifi-access-advanced)).
-
-## [3.3.3] - 2026-12-19
-
-### Added
+- **Guest passes that only exist in UniFi can be taken over.** After a
+  reinstallation the guest list was empty even though the passes were still
+  live in the controller: the list comes from a local registry that holds the
+  plain-text PINs, and that registry dies with the config entry. Visitors the
+  controller knows but Home Assistant does not now appear as ordinary guest
+  rows — with an empty door and no PIN, because neither can be read back. Open
+  such a row and two icons offer to adopt it or delete it. Adopting opens the
+  usual form with the name filled in and editable, so doors, validity and
+  credentials can be set anew.
 - **Doorbell events name the intercom room.** Where an intercom reports which
   room was rung, the event now carries it, so an automation can tell two
   entrances apart.

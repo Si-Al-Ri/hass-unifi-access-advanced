@@ -256,9 +256,18 @@ type: custom:unifi-access-guest-card
 
 **Revoke vs. delete:** revoking disables the PIN/QR immediately but keeps the pass in the list (shown as revoked), so you can reactivate it later with *Extend*. Deleting removes it from UniFi Access for good — useful for clearing out old passes that have piled up.
 
+### Passes that only exist in UniFi
+
+The guest list is built from a local registry, because the controller cannot say which door a visitor belongs to and hands out the PIN only once, at the moment it is created. That registry holds those PINs in plain text, so it is deleted together with the config entry — which is why guests disappear after a reinstallation while the passes are still live in the controller.
+
+Such visitors now appear as ordinary guest rows, with an empty door and no PIN: that emptiness is the signal. Expand one and two icons sit in the middle — a check mark takes it over, a cross deletes it after a confirmation.
+
+Taking one over opens the familiar form with the name filled in and editable, doors and credentials empty, and the validity window starting now. The old window is deliberately not reused: the controller rejects an update that lies entirely in the past, which is exactly the case for an expired pass. The original PIN and the original door cannot be restored — the API does not reveal either.
+
 **Actions** (domain `unifi_access`):
 
 - `create_guest_pass` — `name`, `door_id` (one id or a list), `valid_from`, `valid_until`, `credentials` (`pin`, `qr` or both). Returns the generated **PIN in plaintext** and/or the **QR code image**.
+- `adopt_guest_pass` — `visitor_id`, plus the same fields as `create_guest_pass` (takes a controller-only visitor into Home Assistant and issues fresh credentials)
 - `extend_guest_pass` — `visitor_id`, `valid_from`, `valid_until` (reactivate / prolong an existing pass, keeping its PIN/QR)
 - `revoke_guest_pass` — `visitor_id` (disables the pass; it stays listed as revoked)
 - `delete_guest_pass` — `visitor_id` (**permanently** removes the pass — cannot be undone)
