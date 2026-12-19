@@ -31,6 +31,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Releases of this fork ([Si-Al-Ri/hass-unifi-access-advanced](https://github.com/Si-Al-Ri/hass-unifi-access-advanced)).
 
+## [3.3.3] - 2026-12-19
+
+### Added
+- **Doorbell events name the intercom room.** Where an intercom reports which
+  room was rung, the event now carries it, so an automation can tell two
+  entrances apart.
+
+### Fixed
+- **Changed timer values fell back to the old one.** The opening and closing
+  times for a gate or garage, and the lock-rule interval, kept showing their
+  previous value after a change until Home Assistant was restarted.
+
 ## [3.3.2] - 2026-08-25
 
 ### Fixed
